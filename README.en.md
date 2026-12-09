@@ -189,6 +189,10 @@ A yellow "!" appears above Main's head, your avatar moves next to Main, and the 
 - The Japanese input conversion frame stopped appearing: restarting fcitx5 fixed it once (a record from the author's environment).
 - Permission requests do not reach the tool: when the tool is not running, the hook does nothing and the usual permission screen appears in tmux. Also check that `python3` is in PATH.
 
+## Customizing
+
+When you modify it (port it to another OS, change the look or layout, or adapt to a new Claude Code version), have your AI read `.claude/skills/customize-pyxelcube-agents/SKILL.md`. Claude Code finds it automatically when opened in this folder. Other AIs can use it too if you have them read this file.
+
 ## Running the tests
 
 Not needed just to run it. In the same folder as the main program, run the following four. Temporary files are created in `.test_tmp/` (they are kept, not deleted).
