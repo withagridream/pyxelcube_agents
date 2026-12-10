@@ -185,6 +185,14 @@ MESSAGES: dict[str, dict[str, str]] = {
     "button_clock_in": {"ja": "[F1] 始業", "en": "[F1] Clock in"},
     "status_model": {"ja": "現在のモデル:{model}  effort:{effort}", "en": "Model:{model}  effort:{effort}"},
     "ime_converting": {"ja": "変換中", "en": "Converting"},
+    # クリップボードウインドウ（5-12）
+    "clip_title": {
+        "ja": "コピーする範囲を選んでください（なぞる・Shift+クリック・Ctrl+A で全部）",
+        "en": "Select the text to copy (drag, Shift+click, Ctrl+A for all)",
+    },
+    "clip_copy": {"ja": "コピー (Ctrl+C)", "en": "Copy (Ctrl+C)"},
+    "clip_close": {"ja": "閉じる (Esc)", "en": "Close (Esc)"},
+    "hist_copied": {"ja": "コピーしました（{count} 文字）", "en": "Copied ({count} chars)"},
     "notice_prefix": {"ja": "[知らせ] ", "en": "[notice] "},
     "notice_subagent": {"ja": "[知らせ] サブエージェントの知らせ", "en": "[notice] Subagent notification"},
     "err_tmux_failed": {"ja": "tmux 失敗 {code}: {args}", "en": "tmux failed {code}: {args}"},

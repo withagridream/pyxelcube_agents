@@ -39,10 +39,12 @@ from pca_bridge import Bridge, Prompt, Reply, SubagentEnd, SubagentStart, Tool, 
 from pca_perm_hook import socket_name as perm_socket_name
 from pca_splash import Splash
 from pca_i18n import LANGS, detect_lang, get_lang, set_lang, t
+import pca_ime
+from pca_clipwin import ClipView
 
 # アプリの名前と版（窓の題・起動時の表示に使う）
 APP_NAME = "pyxelcube_agents"
-APP_VERSION = "0.90"
+APP_VERSION = "1.0"
 
 # 許可の hook のスクリプト（pca_perm_hook.py の絶対パス）
 HOOK_PATH = Path(__file__).resolve().with_name("pca_perm_hook.py")
@@ -276,7 +278,6 @@ HISTORY_H = HISTORY_ROWS * UI_LINE_H + UI_PAD * 2
 INPUT_Y = HISTORY_Y + HISTORY_H + 4
 INPUT_H = INPUT_ROWS * UI_LINE_H + UI_PAD * 2
 UI_COLS = (HISTORY_W - UI_PAD * 2 - SCROLLBAR_W - 2) // UI_CHAR_W  # 1行の桁数（全角は2桁）
-COMPOSING_LABEL_RIGHT = 620  # 「変換中」の札の右端の x（スクロールバーの溝 x 624〜629 より左）
 
 # モード（office だけ）。WALK は3Dの操作、PROMPT は文字の入力
 MODE_WALK = "WALK"
@@ -290,6 +291,8 @@ PROMPT_ENTER_KEY = pyxel.KEY_P
 # - 日本語入力がオフのとき、英字は押したフレームに input_text で届く
 IME_GRACE_FRAMES = 1  # 英字キーを押してから、文字が届くのを待つフレーム数
 IME_ENTER_WAIT = 2  # Enter のあと、確定した文字が届くのを待つフレーム数
+IME_END_GRACE_FRAMES = 2  # 本物の変換中の文字が空になったあと、変換中とみなし続けるフレーム数（確定の Enter・取り消しの Esc を送信・中断にしないため）
+PASTE_MAX_CHARS = 20000  # 1回の貼り付けで入れる文字数の上限
 # 日本語入力がオンのとき、押しても文字が届かないキー（英字と数字とマイナス）
 IME_PRINTABLE_KEYS: tuple[int, ...] = tuple(
     getattr(pyxel, f"KEY_{c}") for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
@@ -472,6 +475,19 @@ DLG_H = 119
 DLG_COLS = (DLG_W - UI_PAD * 2 - SCROLLBAR_W - 2) // UI_CHAR_W  # 中身の1行の桁数
 DLG_WHEEL_ROWS = 3  # ホイール1ノッチで動かす行数
 DLG_BODY_ROWS = (DLG_H - UI_PAD * 2) // UI_LINE_H  # 中身が出せる行数（最後の行を除く前）
+
+# クリップボードウインドウ（5-12）：3D の範囲の上にかぶせる
+CLIP_X = 20
+CLIP_Y = 8
+CLIP_W = 600
+CLIP_H = 280
+CLIP_BODY_X = CLIP_X + UI_PAD
+CLIP_BODY_Y = CLIP_Y + UI_PAD + UI_LINE_H + 2  # 題の行の下
+CLIP_COLS = (CLIP_W - UI_PAD * 2 - SCROLLBAR_W - 4) // UI_CHAR_W
+CLIP_ROWS = (CLIP_H - UI_PAD * 2 - UI_LINE_H * 2 - 6) // UI_LINE_H  # 題とボタンの行を除いた行数
+CLIP_BTN_Y = CLIP_Y + CLIP_H - UI_PAD - UI_LINE_H
+CLIP_BG_COLOR = 1
+CLIP_SEL_COLOR = 5  # 選んだ範囲の背景
 
 # 今のモデルと effort（--claude のとき。画面の文字から読む・/model と /effort の結果から覚える）
 STATE_READ_SEC = 15.0  # 始業したあと、画面から今のモデルを読む時間（秒）。見つかったら読むのをやめる
@@ -2701,6 +2717,7 @@ class App:
         self.time_scale: float = scale if scale is not None and scale > 0.0 else DEFAULT_TIME_SCALE
         self.layout_name: str = layout
         self.layout: Layout = LAYOUTS[layout]
+        pca_ime.setup_env()  # 長い変換中の文字が切れないように（pyxel.init の前）
         if self.layout.has_props:
             # office は 3D と下の履歴・入力欄を並べた大きい画面。Esc では閉じない
             pyxel.init(
@@ -2714,6 +2731,7 @@ class App:
         else:
             pyxel.init(SCREEN_W, SCREEN_H, title=f"{APP_NAME} {APP_VERSION}", fps=self.fps)
         pyxel.mouse(True)  # 窓の中にマウスの矢印を出す（クリックで人間を歩かせる）
+        self.ime_kit: pca_ime.ImeKit = pca_ime.create_ime_kit(pyxel.width, pyxel.height)  # 変換中の文字・切り替え・クリップボードの部品（5-12）
         # 起動時のスプラッシュ（pyxel.init のあとに作る。画面の大きさと fps に合わせる）。出さないときは None
         self.splash: Splash | None = (
             Splash(pyxel.width, pyxel.height, self.fps, APP_NAME, APP_VERSION) if splash else None
@@ -2725,10 +2743,16 @@ class App:
         self.ime_composing: bool = False  # 日本語の変換中と推測しているか
         self._ime_wait_text: int = 0  # 英字キーのあと、文字を待っている残りフレーム
         self._pending_enter: int = 0  # Enter のあと、確定の文字を待っている残りフレーム（0 なら送信待ちはない）
+        self._preedit_seen: bool = False  # 本物の変換中の文字が一度でも届いたか（届いたら推測をやめる）
+        self._ime_end_grace: int = 0  # 変換中の文字が空になってから、変換中とみなし続ける残りフレーム
         # 日本語入力の状態の札。"?"（分からない）・"あ"（オン）・"A"（オフ）。実機で、Shift＋Ctrl で切り替わる
         self.ime_state: str = "?"
         self.history: list[str] = []  # 履歴（折り返したあとの行）
         self.history_color: list[int] = []  # 履歴の行ごとの文字の色（history と同じ長さ）
+        self.history_msg: list[int] = []  # 履歴の行ごとの発言の番号（history と同じ長さ）
+        self.history_texts: dict[int, str] = {}  # 発言の番号 → 元の文（クリップボードウインドウで使う）
+        self._history_next_msg: int = 0  # 次の発言の番号
+        self._clip: ClipView | None = None  # 開いているクリップボードウインドウ（無ければ None）
         self.history_scroll: int = 0  # 一番上に出ている行の番号
         self.ui_font: pyxel.Font | None = None
         self.ui_codes: frozenset[int] = frozenset()  # UI フォントに入っている文字コード（空なら置き換えをしない）
@@ -2885,11 +2909,18 @@ class App:
             if self._splash_skip_pressed():
                 self.splash.skip()
             return
+        # クリップボードウインドウが開いていたフレームは、窓の操作だけ受け付ける（ほかの入力は止める。動きは止めない）
+        clip_open = self._clip is not None
+        if clip_open:
+            if self._perm_pending:
+                self._close_clip()  # 許可の依頼が来たら、窓を閉じて依頼を優先する
+            else:
+                self._update_clip()
         # このフレームの最初に、ダイアログが開いていたかを覚える。開いていたフレームは、ほかの入力を一切処理しない
-        dialog_open = self._dialog
+        dialog_open = self._dialog or clip_open
         # このフレームの最初に、メニューが開いていたかも覚える。開いていたフレームは、入力欄のキー（Esc を含む）を処理しない
         menu_open = self._menu is not None
-        if self.claude and self._menu is None:
+        if self.claude and self._menu is None and not clip_open:
             self._update_claude_keys()  # F1 と、ダイアログの 1〜3（選ぶメニューの間は止める）
         # コマンドの窓（SLASH）の間は、キーを tmux へ送り・画面を読み・閉じるだけ。WALK・入力欄・Y/N/T などは止める
         slash = self._slash_open and self.claude
@@ -2900,6 +2931,9 @@ class App:
         # モードの切り替えと、PROMPT の文字入力（office だけ。ダイアログが開いていたフレームは止める）
         if self.layout.has_props and not dialog_open and not slash and not menu_open and self._menu is None:
             self._update_mode_keys()
+            if self.mode == MODE_PROMPT:
+                cx, cy = self._ime_caret_pos()
+                self.ime_kit.preedit.set_cursor_rect(cx, cy, UI_CHAR_W, UI_LINE_H)  # 候補窓を入力欄のカーソルの近くに出す
         # WALK のときだけ3Dの操作を受け付ける。自動で WALK に切り替えた直後の守り時間の間は、キー操作を受け付けない（マウスは止めない）
         walking = not dialog_open and not self._prompting() and not self._perm_guard_active()
         if walking:
@@ -2918,7 +2952,9 @@ class App:
         if self.claude:
             self._update_talk_dialog()  # ダイアログのつまみの押しを確かめる（会話が終わったら戻す）
         if pyxel.btnp(pyxel.MOUSE_BUTTON_LEFT):
-            if self._menu is not None:
+            if clip_open:
+                pass  # 窓のクリックは _update_clip で処理済み
+            elif self._menu is not None:
                 self._menu_click(pyxel.mouse_x, pyxel.mouse_y)  # 選ぶメニューの中の行・外のクリック
             elif slash:
                 self._slash_click(pyxel.mouse_x, pyxel.mouse_y)  # 窓の中の溝・つまみ。結果だけの窓は窓の外で閉じる
@@ -3010,7 +3046,10 @@ class App:
         PROMPT で Ctrl+J を押すと改行（送信はしない）。
         日本語入力の変換中は、英字・Enter・Backspace・Esc の扱いを推測で変える（IME_* の定数の説明を参照）。
         日本語入力の状態（ime_state）は、英字の届き方と Shift＋Ctrl の切り替えから推測する。
+        本物の変換中の文字が届く環境（5-12）では推測をやめる。
+        Ctrl+V で貼り付け。
         """
+        self._update_ime_backend()
         switched = False
         if self.mode == MODE_WALK and pyxel.btnp(PROMPT_ENTER_KEY) and not self._perm_guard_active():  # 守り時間の間は P を受け付けない
             self.mode = MODE_PROMPT
@@ -3034,14 +3073,15 @@ class App:
         shift_hit = pyxel.btnp(pyxel.KEY_LSHIFT) or pyxel.btnp(pyxel.KEY_RSHIFT)
         ctrl_hit = pyxel.btnp(pyxel.KEY_LCTRL) or pyxel.btnp(pyxel.KEY_RCTRL)
         if not letter_pressed and ((shift_hit and ctrl) or (ctrl_hit and shift_held)):
-            if self.ime_state == "あ":
-                self.ime_state = "A"
-            elif self.ime_state == "A":
-                self.ime_state = "あ"
+            if not self.ime_kit.switcher.can_toggle:  # 切り替えの部品があるときは、部品の値を読む（_update_ime_backend）
+                if self.ime_state == "あ":
+                    self.ime_state = "A"
+                elif self.ime_state == "A":
+                    self.ime_state = "あ"
 
         if text:
             # 文字が届いた。英字キーを押したフレームに届いたなら日本語入力はオフ。確定の文字なら変換は終わり
-            if printable:
+            if printable and not self.ime_kit.switcher.can_toggle:
                 self.ime_state = "A"
             # 確定の Enter の直後なら、送信を取り消して入力欄に足す（確定の文字）
             self._pending_enter = 0
@@ -3055,11 +3095,21 @@ class App:
             self._ime_wait_text -= 1
             if self._ime_wait_text == 0 and not self.ime_composing:
                 self.ime_composing = True  # 英字を押したのに文字が来ない → 変換中とみなす
-                self.ime_state = "あ"
+                if not self.ime_kit.switcher.can_toggle:
+                    self.ime_state = "あ"
+
+        # 本物の変換中の文字が届く環境では、推測をやめて届いた文字で決める（5-12）
+        if self._preedit_seen:
+            self._ime_wait_text = 0
+            self.ime_composing = bool(self.ime_kit.preedit.preedit()) or self._ime_end_grace > 0
 
         # Ctrl+J：改行。変換中は何もしない（送信はしない）
         if ctrl and pyxel.btnp(pyxel.KEY_J) and not self.ime_composing:
             self.input_buf += "\n"
+
+        # Ctrl+V：クリップボードの文字を入力の末尾に足す。変換中は何もしない
+        if ctrl and pyxel.btnp(pyxel.KEY_V) and not self.ime_composing:
+            self.input_buf += pca_ime.sanitize_paste(self.ime_kit.clipboard.get_text())[:PASTE_MAX_CHARS]
 
         # Enter：変換中なら日本語入力に任せる。そうでなければ少し待ってから送る（確定の文字が来たら取り消す）
         if pyxel.btnp(pyxel.KEY_RETURN) or pyxel.btnp(pyxel.KEY_KP_ENTER):
@@ -3080,7 +3130,8 @@ class App:
             if self.ime_composing or self._ime_wait_text > 0:
                 self.ime_composing = False
                 self._ime_wait_text = 0
-                self.ime_state = "あ"
+                if not self.ime_kit.switcher.can_toggle:
+                    self.ime_state = "あ"
             elif self._perm_block_send():
                 pass  # 許可の答えを待っている間は、Esc（中断）も送らない
             elif self._usage_busy:
@@ -3116,11 +3167,22 @@ class App:
             # 「/」で始まる文は、送ったあとコマンドの窓に入る（モードは PROMPT のまま）。読んでいる間は取っておく
             self._send_to_claude(text, slash=self._is_slash_command(text))
 
+    def _update_ime_backend(self) -> None:
+        """日本語入力の部品から、変換中の文字と状態の札を読む（毎フレーム。5-12）。"""
+        if self.ime_kit.preedit.preedit():
+            self._preedit_seen = True
+            self._ime_end_grace = IME_END_GRACE_FRAMES + 1  # 空になったフレームで先に1減るので、1足して IME_END_GRACE_FRAMES フレーム守る
+        elif self._ime_end_grace > 0:
+            self._ime_end_grace -= 1
+        if self.ime_kit.switcher.can_toggle:
+            self.ime_state = self.ime_kit.switcher.state(time.monotonic())
+
     def _reset_ime(self) -> None:
         """日本語の変換中の推測と、送信待ちを全部 0／False に戻す。PROMPT から WALK に戻るときに使う。"""
         self.ime_composing = False
         self._ime_wait_text = 0
         self._pending_enter = 0
+        self._ime_end_grace = 0
 
     # ---- --claude：本物の Claude Code とつなぐ（office だけ。--claude のときだけ動く） ----
 
@@ -3236,7 +3298,7 @@ class App:
         for index, line in enumerate(text.split("\n")):
             prefix = first if index == 0 else rest
             rows.extend(_wrap_text(prefix + line, UI_COLS, self.ui_codes))
-        self._append_history_rows(rows, color)
+        self._append_history_rows(rows, color, text=text)
 
     def _send_to_claude(self, text: str, slash: bool = False) -> bool:
         """入力の文字を Claude Code に送る。送れたら True。始業していなければ、その旨を履歴に出して False。メインが見えていなければ入ってくる。
@@ -4345,7 +4407,12 @@ class App:
         self._dlg_scroll = int(_clamp(self._dlg_scroll + delta, 0, max_scroll))
 
     def _click_talk_dialog(self, partner: int, sx: int, sy: int) -> None:
-        """ダイアログの上のクリック：つまみを押したら動かし始める。溝を押したら1画面ぶん動かす。"""
+        """ダイアログの上のクリック：つまみを押したら動かし始める。溝を押したら1画面ぶん動かす。
+        溝の外のクリックは、返事の全文をクリップボードウインドウで開く（許可の依頼の間は開かない）。"""
+        tx, ty, tw, th = self._dlg_track()
+        if not self._in_rect(sx, sy, tx, ty, tw, th) and not self._perm_pending:
+            self._open_clip(self._talk_clip_text(partner))
+            return
         total = len(self._talk_dialog_lines(partner))
         visible = self._dlg_visible_rows(partner)
         tx, ty, tw, th = self._dlg_track()
@@ -4358,6 +4425,145 @@ class App:
             self._scroll_talk(partner, -visible)
         else:
             self._scroll_talk(partner, visible)
+
+    def _talk_clip_text(self, partner: int) -> str:
+        """会話のダイアログからクリップボードウインドウに出す文。メインは今のページの返事の全文（返事が無ければプロンプト）、サブは最後の行。"""
+        if partner == MAIN_INDEX:
+            if not self._pages:
+                return ""
+            page = self._pages[self._current_page_index()]
+            if page.replies:
+                return "\n\n".join(page.replies)
+            return page.prompt or ""
+        return self._last_line.get(partner, "")
+
+    def _open_clip(self, text: str) -> None:
+        """クリップボードウインドウを開く（全文が選ばれた状態）。空白だけの文では開かない。"""
+        if not text.strip():
+            return
+        self._clip = ClipView(text, CLIP_COLS, CLIP_ROWS, lambda c: _char_cols(font_safe(c, self.ui_codes)))
+
+    def _close_clip(self) -> None:
+        """クリップボードウインドウを閉じる。"""
+        self._clip = None
+
+    def _update_clip(self) -> None:
+        """クリップボードウインドウの1フレーム：ボタン・なぞる・Shift+クリック・ホイール・スクロールバー・キー。"""
+        clip = self._clip
+        if clip is None:
+            return
+        mx, my = pyxel.mouse_x, pyxel.mouse_y
+        vrow = math.floor((my - CLIP_BODY_Y) / UI_LINE_H)  # 本文の画面の行番号（窓の外なら負・範囲を超える）
+        col = (mx - CLIP_BODY_X) / UI_CHAR_W  # 本文の行の左端からの桁
+        copy_rect, close_rect = self._clip_button_rects()
+        if pyxel.btnp(pyxel.MOUSE_BUTTON_LEFT):
+            if self._in_rect(mx, my, *copy_rect):
+                self._clip_copy()
+                return
+            if self._in_rect(mx, my, *close_rect):
+                self._close_clip()
+                return
+            tx, ty, tw, th = self._clip_track()
+            if self._in_rect(mx, my, tx, ty, tw, th):
+                if len(clip.rows) > clip.rows_visible:
+                    # 溝をクリックした位置へ飛ぶ（履歴の溝と同じ考え方）
+                    frac = _clamp((my - ty) / th, 0.0, 1.0)
+                    clip.scroll = min(clip.max_scroll(), int(frac * (len(clip.rows) - clip.rows_visible)))
+            elif self._in_rect(mx, my, CLIP_BODY_X, CLIP_BODY_Y, tx - CLIP_BODY_X, CLIP_ROWS * UI_LINE_H):
+                shift = pyxel.btn(pyxel.KEY_LSHIFT) or pyxel.btn(pyxel.KEY_RSHIFT)
+                clip.press(vrow, col, shift)
+        if pyxel.btn(pyxel.MOUSE_BUTTON_LEFT):
+            if clip.dragging:
+                clip.drag(vrow, col, pyxel.frame_count)
+        else:
+            clip.release()
+        if pyxel.mouse_wheel != 0:
+            clip.wheel(pyxel.mouse_wheel)
+        # キー：Esc で閉じる、Ctrl+C でコピー、Ctrl+A で全部、PageUp・PageDown で1画面ぶん
+        if pyxel.btnp(pyxel.KEY_ESCAPE):
+            self._close_clip()
+            return
+        ctrl = pyxel.btn(pyxel.KEY_LCTRL) or pyxel.btn(pyxel.KEY_RCTRL)
+        if ctrl and pyxel.btnp(pyxel.KEY_C):
+            self._clip_copy()
+            return
+        if ctrl and pyxel.btnp(pyxel.KEY_A):
+            clip.select_all()
+        if pyxel.btnp(pyxel.KEY_PAGEUP):
+            clip.scroll_by(-clip.rows_visible)
+        if pyxel.btnp(pyxel.KEY_PAGEDOWN):
+            clip.scroll_by(clip.rows_visible)
+
+    def _clip_copy(self) -> None:
+        """選んだ範囲をクリップボードに入れて窓を閉じる。範囲が空なら何もしない。入れられたら履歴に灰色で知らせる。"""
+        clip = self._clip
+        if clip is None or not clip.has_selection():
+            return
+        text = clip.selected_text()
+        if self.ime_kit.clipboard.set_text(text):
+            msg = t("hist_copied", count=len(text))
+            self._append_history_rows(_wrap_text(msg, UI_COLS, self.ui_codes), 13, text=msg)
+        self._close_clip()
+
+    def _clip_button_rects(self) -> list[tuple[int, int, int, int]]:
+        """[コピー, 閉じる] の (x, y, 幅, 高さ)。右下に右から「閉じる」、その左に 8 ドットあけて「コピー」。"""
+        font = self.ui_font
+
+        def button_width(label: str) -> int:
+            """ボタンの幅：文字の幅に左右 4 ドットずつの余白を足す。"""
+            text_w = font.text_width(self._ui(label)) if font is not None else len(label) * UI_CHAR_W
+            return text_w + 8
+
+        close_w = button_width(t("clip_close"))
+        close_x = CLIP_X + CLIP_W - UI_PAD - close_w
+        copy_w = button_width(t("clip_copy"))
+        copy_x = close_x - 8 - copy_w
+        return [
+            (copy_x, CLIP_BTN_Y, copy_w, UI_LINE_H),
+            (close_x, CLIP_BTN_Y, close_w, UI_LINE_H),
+        ]
+
+    def _clip_track(self) -> tuple[int, int, int, int]:
+        """クリップボードウインドウのスクロールバーの溝 (x, y, 幅, 高さ)。窓の右の端の内側。"""
+        return (CLIP_X + CLIP_W - UI_PAD - SCROLLBAR_W, CLIP_BODY_Y, SCROLLBAR_W, CLIP_ROWS * UI_LINE_H)
+
+    def _draw_clip(self) -> None:
+        """クリップボードウインドウを描く（3D の上に重ねる）。題・選んだ範囲の背景・本文・スクロールバー・ボタン。"""
+        clip = self._clip
+        if clip is None:
+            return
+        font = self.ui_font
+        pyxel.rect(CLIP_X, CLIP_Y, CLIP_W, CLIP_H, CLIP_BG_COLOR)
+        pyxel.rectb(CLIP_X, CLIP_Y, CLIP_W, CLIP_H, TEXT_COLOR)
+        pyxel.text(CLIP_X + UI_PAD, CLIP_Y + UI_PAD, self._ui(t("clip_title")), TEXT_COLOR, font)
+        # 選んだ範囲の背景（先に塗る。文字はその上に描く）
+        for vr, left, right in clip.highlight_spans():
+            pyxel.rect(
+                CLIP_BODY_X + left * UI_CHAR_W,
+                CLIP_BODY_Y + vr * UI_LINE_H,
+                (right - left) * UI_CHAR_W,
+                UI_LINE_H,
+                CLIP_SEL_COLOR,
+            )
+        for vr, start, end in clip.visible_rows():
+            pyxel.text(CLIP_BODY_X, CLIP_BODY_Y + vr * UI_LINE_H + 1, self._ui(clip.text[start:end]), TEXT_COLOR, font)
+        # スクロールバー（溝は色 0、つまみは TEXT_COLOR。履歴と同じ描き方）
+        if len(clip.rows) > clip.rows_visible:
+            tx, ty, tw, th = self._clip_track()
+            total = len(clip.rows)
+            pyxel.rect(tx, ty, tw, th, 0)  # 溝
+            thumb_h = max(6, int(th * clip.rows_visible / total))
+            thumb_y = ty + int((th - thumb_h) * clip.scroll / (total - clip.rows_visible))
+            pyxel.rect(tx, thumb_y, tw, thumb_h, TEXT_COLOR)
+        # ボタン：範囲が空のときの「コピー」は灰色（効かない）
+        copy_rect, close_rect = self._clip_button_rects()
+        copy_color = TEXT_COLOR if clip.has_selection() else 13
+        for (bx, by, bw, bh), label, color in (
+            (copy_rect, t("clip_copy"), copy_color),
+            (close_rect, t("clip_close"), TEXT_COLOR),
+        ):
+            pyxel.rectb(bx, by, bw, bh, color)
+            pyxel.text(bx + 4, by + 1, self._ui(label), color, font)
 
     def _drag_talk_dialog(self, partner: int, sy: int) -> None:
         """つまみを押したまま動かしたとき、つまみの位置から中身の先頭の行を決める。"""
@@ -5627,6 +5833,13 @@ class App:
         if talk_partner is not None and self._in_rect(sx, sy, DLG_X, DLG_Y, DLG_W, DLG_H):
             self._click_talk_dialog(talk_partner, sx, sy)
             return  # 会話のダイアログの上のクリックは、床のクリック（歩く・会話を終える）にしない
+        bx, by, bw, bh = self._ime_badge_rect()
+        if self._in_rect(sx, sy, bx, by, bw, bh):
+            # 札のクリック：日本語入力と英語を切り替える（RealVNC 越しでもキーに頼らず切り替えられるように）。PROMPT にも入る
+            self.mode = MODE_PROMPT
+            if self.ime_kit.switcher.can_toggle and self.ime_kit.switcher.toggle():
+                self.ime_state = self.ime_kit.switcher.refresh()
+            return
         if self._in_rect(sx, sy, HISTORY_X, INPUT_Y, HISTORY_W, INPUT_H):
             self.mode = MODE_PROMPT  # モードは変えるが、履歴は変えない
             return
@@ -5637,21 +5850,39 @@ class App:
                 # 溝をクリックした位置へ飛ぶ
                 frac = _clamp((sy - ty) / th, 0.0, 1.0)
                 self.history_scroll = min(self._max_scroll(), int(frac * (total - HISTORY_ROWS)))
+                return
+            # 行のクリック：その行の発言まるごとを、クリップボードウインドウで開く
+            row = self.history_scroll + (sy - HISTORY_Y - UI_PAD) // UI_LINE_H
+            if 0 <= row < len(self.history):
+                self._open_clip(self.history_texts.get(self.history_msg[row], self.history[row]))
             return
         self.handle_click(sx, sy)
 
     def _add_history(self, text: str) -> None:
         """履歴の末尾に text を桁数で折り返して足す。"""
-        self._append_history_rows(_wrap_text(text, UI_COLS, self.ui_codes))
+        self._append_history_rows(_wrap_text(text, UI_COLS, self.ui_codes), text=text)
 
-    def _append_history_rows(self, rows: list[str], color: int = TEXT_COLOR) -> None:
-        """履歴の末尾に行を足す（行ごとの色は color）。上限を超えたら古い行から捨て、一番下まで見せる。"""
+    def _append_history_rows(self, rows: list[str], color: int = TEXT_COLOR, text: str | None = None) -> None:
+        """履歴の末尾に行を足す（行ごとの色は color）。上限を超えたら古い行から捨て、一番下まで見せる。
+        text は行のもとになった文（クリップボードウインドウで全文を出すため）。無ければ rows をつないだ文を覚える。"""
+        msg = self._history_next_msg  # この発言の番号
+        self._history_next_msg += 1
+        self.history_texts[msg] = text if text is not None else "\n".join(rows)
         self.history.extend(rows)
         self.history_color.extend([color] * len(rows))
+        self.history_msg.extend([msg] * len(rows))
         excess = len(self.history) - HISTORY_MAX
         if excess > 0:
             del self.history[:excess]
             del self.history_color[:excess]
+            del self.history_msg[:excess]
+        # 行が無くなった発言の文は捨てる（残っている行の発言より古い番号）
+        if not self.history_msg:
+            self.history_texts.clear()
+        else:
+            lowest = min(self.history_msg)
+            for old in [k for k in self.history_texts if k < lowest]:
+                del self.history_texts[old]
         self.history_scroll = self._max_scroll()
 
     def _ui(self, text: str) -> str:
@@ -5682,41 +5913,100 @@ class App:
         prompting = self._prompting()
         pyxel.rectb(HISTORY_X, INPUT_Y, HISTORY_W, INPUT_H, 10 if prompting else 5)
         # 日本語入力の札：入力欄の枠の左上の内側。文字は札の幅のぶん右から書く
+        bx, by, bw, bh = self._ime_badge_rect()
         if font is not None:
-            badge_w = font.text_width("あ") + 4
             badge_bg = {"あ": 8, "A": 3}.get(self.ime_state, 5)
-            pyxel.rect(HISTORY_X + 4, INPUT_Y + 4, badge_w, UI_LINE_H, badge_bg)
-            pyxel.text(HISTORY_X + 6, INPUT_Y + 5, self._ui(self.ime_state), TEXT_COLOR, font)
+            pyxel.rect(bx, by, bw, bh, badge_bg)
+            pyxel.text(bx + 2, by + 1, self._ui(self.ime_state), TEXT_COLOR, font)
         # 入力欄の文字は描くときだけ置き換える（input_buf は変えない。カーソルは置き換えたあとの行の末尾）
-        shown = self.input_buf
-        if prompting and (pyxel.frame_count // 15) % 2 == 0:
-            shown += "_"
-        for row_no, row in enumerate(self._input_rows(shown)):
-            pyxel.text(
-                self._input_text_x(), INPUT_Y + UI_PAD + row_no * UI_LINE_H, self._ui(row), TEXT_COLOR, font
-            )
+        pre = self.ime_kit.preedit.preedit() if prompting else ""
+        if pre:
+            # 本物の変換中の文字：入力の文字のあとに続けて、下線を引いて描く。変換中の字のカーソルは縦線
+            layout = self._input_layout(self.input_buf, pre)
+            x0 = self._input_text_x()
+            for row_no, row in enumerate(layout):
+                y = INPUT_Y + UI_PAD + row_no * UI_LINE_H
+                pyxel.text(x0, y, self._ui("".join(c for c, _ in row)), TEXT_COLOR, font)
+                cx = x0
+                for c, p in row:
+                    w = _char_cols(font_safe(c, self.ui_codes)) * UI_CHAR_W
+                    if p:
+                        pyxel.line(cx, y + UI_LINE_H - 2, cx + w - 1, y + UI_LINE_H - 2, TEXT_COLOR)
+                    cx += w
+            # カーソルが見えている行にあるときだけ縦線を引く（見えていない字の位置には引かない）
+            vis_pre = sum(1 for row in layout for _, p in row if p)
+            cur = min(max(self.ime_kit.preedit.preedit_cursor(), 0), len(pre))
+            if cur >= len(pre) - vis_pre:
+                kx, ky = self._ime_caret_pos()
+                pyxel.line(kx, ky, kx, ky + UI_LINE_H - 3, 10)
+        else:
+            shown = self.input_buf
+            if prompting and (pyxel.frame_count // 15) % 2 == 0:
+                shown += "_"
+            for row_no, row in enumerate(self._input_rows(shown)):
+                pyxel.text(
+                    self._input_text_x(), INPUT_Y + UI_PAD + row_no * UI_LINE_H, self._ui(row), TEXT_COLOR, font
+                )
         if self.claude:
             # いちばん下の行は、今のモデルと effort（灰色）
             status = self._ui(t("status_model", model=self._cur_model, effort=self._cur_effort))
             pyxel.text(
                 self._input_text_x(), INPUT_Y + UI_PAD + INPUT_TEXT_ROWS_CLAUDE * UI_LINE_H, status, 13, font
             )
-        if self.ime_composing and font is not None:
-            # 変換中の札は、入力欄の枠の上の線の右端に重ねる（札の下半分が枠の線にかかる）
-            label = self._ui(t("ime_converting"))
-            box_w = font.text_width(label) + 4
-            box_x, box_y = self._composing_label_pos(box_w)
-            pyxel.rect(box_x, box_y, box_w, UI_LINE_H, 8)
-            pyxel.text(box_x + 2, box_y + 1, label, TEXT_COLOR, font)
 
-    def _composing_label_pos(self, box_w: int) -> tuple[int, int]:
-        """「変換中」の札の左上 (x, y)。右端は x=620（スクロールバーの溝より左）、上端は履歴の枠の下の線（y=438）より下。
+    def _ime_badge_rect(self) -> tuple[int, int, int, int]:
+        """日本語入力の札（あ／A）の (x, y, 幅, 高さ)。入力欄の枠の左上の内側。"""
+        font = self.ui_font
+        badge_w = (font.text_width("あ") if font is not None else UI_CHAR_W * 2) + 4
+        return (HISTORY_X + 4, INPUT_Y + 4, badge_w, UI_LINE_H)
 
-        入力欄の上の線（INPUT_Y）に重なる。入力欄の文字は、この札の左側までで折り返す（_input_cols）。
+    def _input_layout(self, buf: str, pre: str) -> list[list[tuple[str, bool]]]:
+        """入力欄に見せる行。buf のあとに変換中の文字 pre を続け、改行と桁数で折り返した最後の _input_text_rows 行。
+
+        各行は (字, 変換中の字か) の並び。折り返しの決まりは _wrap_text と同じ（字の幅は _char_cols(font_safe(字, ui_codes))）。
+        改行の字は行に入れない。
         """
-        box_x = COMPOSING_LABEL_RIGHT - box_w
-        box_y = HISTORY_Y + HISTORY_H + 1
-        return (box_x, box_y)
+        chars = [(c, False) for c in buf] + [(c, True) for c in pre]
+        rows: list[list[tuple[str, bool]]] = [[]]
+        width = 0
+        cols = self._input_cols()
+        for c, p in chars:
+            if c == "\n":
+                rows.append([])
+                width = 0
+                continue
+            w = _char_cols(font_safe(c, self.ui_codes))
+            if width + w > cols:
+                rows.append([])
+                width = 0
+            rows[-1].append((c, p))
+            width += w
+        return rows[-self._input_text_rows() :]
+
+    def _ime_caret_pos(self) -> tuple[int, int]:
+        """変換中の字のカーソル位置の (x, y)。変換中の字の preedit_cursor() 番目の字の左端（字の数と同じなら最後の字の右端）。
+        変換中の字が無いときは、最後の行の最後の字の右端（行が空なら行の左端）。
+        見えていない行にカーソルがあるときは、最後の行の最後の字の右端を返す。
+        """
+        pre = self.ime_kit.preedit.preedit()
+        layout = self._input_layout(self.input_buf, pre)
+        cur = min(max(self.ime_kit.preedit.preedit_cursor(), 0), len(pre))
+        vis_pre = sum(1 for row in layout for _, p in row if p)
+        base = len(pre) - vis_pre  # 見えている変換中の字の先頭の番号
+        x0 = self._input_text_x()
+        end = (x0, INPUT_Y + UI_PAD)
+        seen = 0  # 見えている変換中の字を数えた数
+        for row_no, row in enumerate(layout):
+            y = INPUT_Y + UI_PAD + row_no * UI_LINE_H
+            x = x0
+            for c, p in row:
+                if p:
+                    if base + seen == cur:
+                        return (x, y)
+                    seen += 1
+                x += _char_cols(font_safe(c, self.ui_codes)) * UI_CHAR_W
+            end = (x, y)
+        return end
 
     def _input_text_x(self) -> int:
         """入力欄の文字を書き始める x。日本語入力の札の幅のぶん右から。"""
@@ -5725,10 +6015,8 @@ class App:
         return HISTORY_X + 4 + badge_w + 4
 
     def _input_cols(self) -> int:
-        """入力欄の1行の桁数。日本語入力の札のぶん、また「変換中」の札の左側までの分だけ、文字の領域が狭くなる。"""
-        font = self.ui_font
-        label_w = (font.text_width(t("ime_converting")) if font is not None else UI_CHAR_W * 6) + 4
-        right = COMPOSING_LABEL_RIGHT - label_w - 4  # 札の左端より手前まで
+        """入力欄の1行の桁数。左の日本語入力の札のぶん狭い（右は枠の内側の余白まで）。"""
+        right = HISTORY_X + HISTORY_W - UI_PAD
         return (right - self._input_text_x()) // UI_CHAR_W
 
     def _input_text_rows(self) -> int:
@@ -5796,6 +6084,9 @@ class App:
             self._draw_ui()
         else:
             pyxel.text(4, pyxel.height - 10, "SPACE:WORK WHEEL:ZOOM ARROWS:VIEW", TEXT_COLOR)
+        # クリップボードウインドウは一番上に重ねる（すべて描いたあと）
+        if self._clip is not None:
+            self._draw_clip()
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     """コマンドライン引数を解釈する。先に --lang だけを読んで言語を決め、--help の文もその言語で出す。"""

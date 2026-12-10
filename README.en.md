@@ -6,7 +6,7 @@ A small 3D office built with Pyxel Cube (the 3D feature of Pyxel 3.0). Character
 
 ![Screen of pyxelcube_agents (Japanese display, just after clocking in)](docs/images/pca_image.png)
 
-Version: 0.90
+Version: 1.0
 
 ## Important notes
 
@@ -33,7 +33,7 @@ Be sure to read these before use.
 - inotify-tools. `inotifywait` watches for writes to Claude Code's conversation log.
 - Claude Code and a Claude subscription. The Claude Code confirmed is 2.1.330. It uses the `PermissionRequest` hook (a custom command that Claude Code calls at set points) and `--settings`. The usage-limit display uses `/usage`, so it was confirmed with a subscription. The usage-limit display has not been confirmed when using an API key.
 - The `python3` command. Because the hook runs with `python3 -I`, `python3` must be in PATH.
-- Japanese input (optional). Confirmed with fcitx5 + mozc.
+- Japanese input (optional). Confirmed with fcitx5 + mozc. To switch with the "あ" / "A" badge, the `fcitx5-remote` command (it comes with fcitx5) is also used. Without it, the badge is only a display.
 
 ## List of files
 
@@ -43,12 +43,14 @@ Be sure to read these before use.
 | `pca_bridge.py` | Link to tmux and the conversation log |
 | `pca_perm_hook.py` | Hook that passes permission requests to the tool |
 | `pca_i18n.py` | Table of Japanese and English text, and language switching |
+| `pca_ime.py` | Japanese-input parts (text being converted, Japanese/English switching, clipboard) |
+| `pca_clipwin.py` | Calculations of the clipboard window (wrapping, selection, scrolling) |
 | `pca_splash.py` | Splash screen at startup (Powered by Pyxel. The Pyxel logo is under Pyxel's MIT License) |
 | `pyxelcube_agents.toml` | Config file |
 | `README.md`・`README.en.md` | This description (Japanese and English) |
 | `LICENSE` | License (MIT License) |
 | `docs/method_spec.md` | Per-method specification in Japanese (constants, classes, overview of functions and methods, arguments, return values, main variables) |
-| `test_pyxelcube_agents.py`・`test_pca_bridge.py`・`test_pca_perm_hook.py`・`test_pca_splash.py` | Tests (optional. Not needed just to run it) |
+| `test_pyxelcube_agents.py`・`test_pca_bridge.py`・`test_pca_perm_hook.py`・`test_pca_splash.py`・`test_pca_ime.py`・`test_pca_clipwin.py` | Tests (optional. Not needed just to run it) |
 
 Put them in the same folder (`pca_perm_hook.py` is looked up in the same folder as the main program). The work folder `pca_work` is created automatically at startup. The `.claude/settings.local.json` inside it is not needed; the permission hook is passed with `--settings` at startup (the display language is passed to the hook in the environment variable `PCA_LANG`).
 
@@ -136,7 +138,8 @@ There are two modes. `MODE: WALK` or `MODE: PROMPT` is shown at the top center o
 | Ctrl+E | PROMPT to WALK (clicking the 3D area also works) |
 | Enter | Send the prompt (not sent while Japanese input is converting) |
 | Ctrl+J | New line in the input box (does not send) |
-| Esc | In PROMPT, sends an interrupt to Claude Code. In WALK, does nothing |
+| Ctrl+V | In PROMPT, paste the clipboard text at the end of the input box (cannot paste while Japanese input is converting) |
+| Esc | In PROMPT, sends an interrupt to Claude Code. In WALK, does nothing (while the clipboard window is open, it only closes the window and sends no interrupt) |
 | Click on the floor | Your avatar walks there |
 | Click on a person | Talk with that person (Q ends the talk) |
 | Arrow keys | Turn the view (left/right rotate, up/down tilt) |
@@ -146,6 +149,14 @@ There are two modes. `MODE: WALK` or `MODE: PROMPT` is shown at the top center o
 | 1-4 | Change the usage-limit board values by hand (only when not connected to Claude Code) |
 
 In PROMPT, 3D controls such as Space, D, Q and the arrow keys do not work, and the keys are typed into the input box as characters.
+
+### Japanese input and the clipboard
+
+- **Switching between Japanese and English**: click the "あ" / "A" badge at the top left of the input box to switch between Japanese input and English (when fcitx5 is in use. In WALK it also enters PROMPT). This is for setups where switching with the keyboard is awkward (for example over RealVNC). With anything other than fcitx5, clicking the badge does not switch.
+- **Text being converted**: shown in the input box with an underline.
+- **Paste**: Ctrl+V while in PROMPT.
+- **Copy**: click a row of the history or the text of a talk dialog to open the clipboard window (a history row opens the whole message it belongs to; the dialog opens the full reply shown there). At first the whole text is selected. Change the range by dragging over the text, Shift+click, or Ctrl+A, then put it on the clipboard with "Copy" or Ctrl+C. Close with Esc or "Close". While a permission request is shown, it does not open from the talk dialog.
+- The only Japanese input the author has confirmed is fcitx5 + mozc. The display of text being converted and the position of the candidate window were also confirmed on a real machine with fcitx5 + mozc (2026-12-11).
 
 ### Talk dialog with Main
 
@@ -187,6 +198,8 @@ A yellow "!" appears above Main's head, your avatar moves next to Main, and the 
   - 3: Cancel (do nothing and go back to before clocking in)
 - When running two work folders at the same time, give a different name with `--session`. But there is only one receiver for permissions, so the second one answers permissions in tmux (Important note 8).
 - The Japanese input conversion frame stopped appearing: restarting fcitx5 fixed it once (a record from the author's environment).
+- The display of text being converted, or the position of the candidate window, looks wrong: start with the environment variable `PCA_IME=off`. This goes back to the earlier method (it guesses when conversion is in progress, and the clipboard works only inside the tool). Example: `PCA_IME=off .venv/bin/python pyxelcube_agents.py`
+- Clicking the "あ" / "A" badge does not switch: check that fcitx5 and `fcitx5-remote` are installed (with other Japanese input software, the badge is only a display).
 - Permission requests do not reach the tool: when the tool is not running, the hook does nothing and the usual permission screen appears in tmux. Also check that `python3` is in PATH.
 
 ## Customizing
@@ -195,7 +208,7 @@ When you modify it (port it to another OS, change the look or layout, or adapt t
 
 ## Running the tests
 
-Not needed just to run it. In the same folder as the main program, run the following four. Temporary files are created in `.test_tmp/` (they are kept, not deleted).
+Not needed just to run it. In the same folder as the main program, run the following six (about 12 minutes in all). Temporary files are created in `.test_tmp/` (they are kept, not deleted).
 
 ```
 cd <repository folder>
@@ -203,10 +216,13 @@ cd <repository folder>
 .venv/bin/python test_pca_bridge.py
 .venv/bin/python test_pca_perm_hook.py
 .venv/bin/python test_pca_splash.py
+.venv/bin/python test_pca_ime.py
+.venv/bin/python test_pca_clipwin.py
 ```
 
 ## Version history
 
+- 1.0: Connected to Japanese input (display of text being converted, switching with the "あ" / "A" badge). Added paste (Ctrl+V) and copying from the clipboard window
 - 0.90: First release
 
 ## License

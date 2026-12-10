@@ -6,7 +6,7 @@ Pyxel Cube（Pyxel 3.0 の 3D 機能）で作った小さな 3D オフィス。�
 
 ![pyxelcube_agents の画面（始業したところ）](docs/images/pca_image.png)
 
-版：0.90
+版：1.0
 
 ## 重要事項
 
@@ -33,7 +33,7 @@ Pyxel Cube（Pyxel 3.0 の 3D 機能）で作った小さな 3D オフィス。�
 - inotify-tools。`inotifywait` で Claude Code の会話ログへの書き込みを監視する。
 - Claude Code と、Claude のサブスクリプション。確かめた Claude Code は 2.1.330。`PermissionRequest` の hook（決まったタイミングで Claude Code が呼び出す自作コマンド）と `--settings` を使う。利用制限の表示は `/usage` を使うため、確かめたのはサブスクリプションでの利用のみ。API キーで使った場合の利用制限の表示は確かめていない。
 - `python3` コマンド。hook を `python3 -I` で動かすため、PATH に `python3` があること。
-- 日本語入力（任意）。fcitx5 ＋ mozc で確かめた。
+- 日本語入力（任意）。fcitx5 ＋ mozc で確かめた。「あ／A」の札で切り替えるには、fcitx5 に付いてくる `fcitx5-remote` コマンドも使う（無ければ札は表示だけになる）。
 
 ## ファイルの一覧
 
@@ -43,12 +43,14 @@ Pyxel Cube（Pyxel 3.0 の 3D 機能）で作った小さな 3D オフィス。�
 | `pca_bridge.py` | tmux・会話ログとの連携 |
 | `pca_perm_hook.py` | 許可の依頼をツールへ渡す hook |
 | `pca_i18n.py` | 日本語・英語の文言テーブルと、言語の切り替え |
+| `pca_ime.py` | 日本語入力の部品（変換中の文字・日本語/英語の切り替え・クリップボード） |
+| `pca_clipwin.py` | クリップボードウインドウの計算（折り返し・選択・スクロール） |
 | `pca_splash.py` | 起動時のスプラッシュ画面（Powered by Pyxel。Pyxel のロゴには Pyxel の MIT License が適用される） |
 | `pyxelcube_agents.toml` | 設定ファイル |
 | `README.md`・`README.en.md` | この説明書（日本語版・英語版） |
 | `LICENSE` | ライセンス（MIT License） |
 | `docs/method_spec.md` | メソッド別の仕様書（定数・クラス・関数とメソッドの概要・引数・戻り値・主な変数） |
-| `test_pyxelcube_agents.py`・`test_pca_bridge.py`・`test_pca_perm_hook.py`・`test_pca_splash.py` | テスト（任意。動かすだけなら不要） |
+| `test_pyxelcube_agents.py`・`test_pca_bridge.py`・`test_pca_perm_hook.py`・`test_pca_splash.py`・`test_pca_ime.py`・`test_pca_clipwin.py` | テスト（任意。動かすだけなら不要） |
 
 これらは同じフォルダに置くこと（`pca_perm_hook.py` は本体と同じフォルダから探される）。作業フォルダ `pca_work` は起動時に自動で作られる。その中の `.claude/settings.local.json` は不要。許可の hook は起動時に `--settings` で渡され、表示の言語は環境変数 `PCA_LANG` で hook に渡る。
 
@@ -136,7 +138,8 @@ claude
 | Ctrl+E | PROMPT から WALK に戻る（3D 表示部をクリックしても戻れる） |
 | Enter | プロンプトを送る（日本語入力の変換中は送らない） |
 | Ctrl+J | 入力欄で改行する（送らない） |
-| Esc | PROMPT の間は Claude Code に中断を送る。WALK の間は何もしない |
+| Ctrl+V | PROMPT の間、クリップボードの文字を入力欄の末尾に貼り付ける（日本語入力の変換中は貼れない） |
+| Esc | PROMPT の間は Claude Code に中断を送る。WALK の間は何もしない（クリップボードウインドウが開いているときは、窓を閉じるだけで中断は送らない） |
 | 床のクリック | 自分の分身がそこへ歩いていく |
 | 人のクリック | その人と会話する（Q で会話を終える） |
 | 矢印キー | 視点を回す（左右で回転、上下で傾く） |
@@ -146,6 +149,14 @@ claude
 | 1〜4 | 利用制限の掲示板の値を手動で変更する（Claude Code につながないときだけ） |
 
 PROMPT の間は、Space・D・Q・矢印キーなどの 3D 操作は効かず、そのまま文字として入力欄に入力される。
+
+### 日本語入力とクリップボード
+
+- **日本語と英語の切り替え**：入力欄の左上の「あ」「A」の札をクリックすると、日本語入力と英語が切り替わる（fcitx5 を使っているとき。WALK のときは PROMPT にもなる）。キーボードでの切り替えが面倒な環境（RealVNC 越しなど）のため。fcitx5 以外では、札を押しても切り替わらない。
+- **変換中の文字**：入力欄に下線付きで出る。
+- **貼り付け**：PROMPT の間に Ctrl+V。
+- **コピー**：履歴欄の行、または会話のダイアログの文字をクリックすると、クリップボードウインドウが開く（履歴の行は、その発言まるごと。ダイアログは、出ている返事の全文）。最初は全文が選ばれている。文字をなぞるか、Shift＋クリック、Ctrl+A で選ぶ範囲を変え、「コピー」か Ctrl+C でクリップボードに入れる。Esc か「閉じる」で閉じる。許可の依頼を出している間は、会話のダイアログからは開かない。
+- 作者が確かめた日本語入力は fcitx5 ＋ mozc だけ。変換中の文字の表示と候補窓の位置も、fcitx5 ＋ mozc の実機で確かめた（2026-12-11）。
 
 ### メインとの会話のダイアログ
 
@@ -187,6 +198,8 @@ PROMPT の間は、Space・D・Q・矢印キーなどの 3D 操作は効かず�
   - 3：やめる（何もせず始業前に戻る）
 - 2 つの作業フォルダで同時に動かすときは、`--session` で別の名前を付ける。ただし許可を受け取れるのは 1 つだけなので、2 つ目では許可に tmux で答える（重要事項の 8）。
 - 日本語入力の変換ウィンドウが出なくなった：fcitx5 を再起動すると直ったことがある（作者の環境での記録）。
+- 変換中の文字の表示や候補窓の位置がおかしい：環境変数 `PCA_IME=off` を付けて起動すると、以前の方式（推測で変換中を見分ける・クリップボードはツールの中だけ）に戻る。例：`PCA_IME=off .venv/bin/python pyxelcube_agents.py`
+- 「あ」「A」の札を押しても切り替わらない：fcitx5 と `fcitx5-remote` があるかを確かめる（ほかの日本語入力ソフトでは、札は表示だけ）。
 - 許可の依頼がツールに届かない：ツールが動いていないときは、hook は何もせず、通常の許可画面が tmux に表示される。`python3` が PATH にあるかも確かめる。
 
 ## 改造するとき
@@ -195,7 +208,7 @@ PROMPT の間は、Space・D・Q・矢印キーなどの 3D 操作は効かず�
 
 ## テストの流し方
 
-動かすだけなら不要。本体と同じフォルダで、次の 4 つを実行する。一時ファイルは `.test_tmp/` に作られる（削除されずに残る）。
+動かすだけなら不要。本体と同じフォルダで、次の 6 つを実行する（全部で約 12 分）。一時ファイルは `.test_tmp/` に作られる（削除されずに残る）。
 
 ```
 cd <リポジトリのフォルダ>
@@ -203,10 +216,13 @@ cd <リポジトリのフォルダ>
 .venv/bin/python test_pca_bridge.py
 .venv/bin/python test_pca_perm_hook.py
 .venv/bin/python test_pca_splash.py
+.venv/bin/python test_pca_ime.py
+.venv/bin/python test_pca_clipwin.py
 ```
 
 ## 版の履歴
 
+- 1.0：日本語入力とつないだ（変換中の文字の表示・「あ／A」の札での切り替え）。貼り付け（Ctrl+V）と、クリップボードウインドウでのコピーを足した
 - 0.90：最初の配布
 
 ## ライセンス

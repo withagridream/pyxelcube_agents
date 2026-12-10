@@ -1,6 +1,6 @@
 ---
 name: customize-pyxelcube-agents
-description: pyxelcube_agents を別の OS（macOS・Windows など）へ移す、見た目・配置（色・キャラクター・席・家具・目的地）を変える、Claude Code の版上げに合わせて画面の文字列の読み取りを直す、を頼まれたときに使う手引き。Customize or port pyxelcube_agents (Pyxel Cube 3D office tool wired to Claude Code via tmux): port to macOS/Windows, change layout/colors/characters/furniture, fix screen-scraping strings after a Claude Code update, run the tests.
+description: pyxelcube_agents を別の OS（macOS・Windows など）へ移す、見た目・配置（色・キャラクター・席・家具・目的地）を変える、Claude Code の版上げに合わせて画面の文字列の読み取りを直す、日本語入力・クリップボードの部品を足す、を頼まれたときに使う手引き。Customize or port pyxelcube_agents (Pyxel Cube 3D office tool wired to Claude Code via tmux): port to macOS/Windows, change layout/colors/characters/furniture, fix screen-scraping strings after a Claude Code update, add IME/clipboard backends (pca_ime.py), run the tests.
 ---
 
 # pyxelcube_agents を改造するための手引き
@@ -28,10 +28,12 @@ description: pyxelcube_agents を別の OS（macOS・Windows など）へ移す�
 | `pyxelcube_agents.py` | 本体。3D の描画（Pyxel Cube）、キャラクターの動き、画面の部品（履歴・入力欄・ダイアログ）、許可の待ち受け（`PermServer`）、始業・終業、利用制限の読み取り | 約 5900 |
 | `pca_bridge.py` | tmux と Claude Code の橋渡し。`TmuxControl`（tmux の操作）、`LogReader`・`LogWatcher`（会話ログを読む・見張る）、`Bridge`（まとめ役） | 約 720 |
 | `pca_perm_hook.py` | Claude Code の `PermissionRequest`・`Notification` の hook。許可の依頼を本体へ渡し、返事を Claude Code に返す。標準ライブラリだけで動く | 約 230 |
+| `pca_ime.py` | 日本語入力の部品。変換中の文字・日本語/英語の切り替え・クリップボードの 3 つを、差し替えられる形で持つ（2.7）。pyxel は関数の中でだけ import し、標準ライブラリだけで動く | 約 530 |
+| `pca_clipwin.py` | クリップボードウインドウの計算（折り返し・選択・スクロール）。Pyxel を使わない（4.3） | 約 190 |
 | `pca_i18n.py` | 日本語・英語の文言テーブル `MESSAGES`、言語の判定 `detect_lang`、取り出し `t(key)` | 約 260 |
 | `pca_splash.py` | 起動時のスプラッシュ（`Splash` クラス）。Pyxel のロゴを含む | 約 160 |
 | `pyxelcube_agents.toml` | 設定。利用制限の JSON の場所（`json_path`）と読み直す間隔（`reload_sec`）。Claude Code につながないときだけ使う | 6 |
-| `test_*.py` 4 本 | テスト（5 章） |  |
+| `test_*.py` 6 本 | テスト（5 章） |  |
 
 `pca_work/`（作業フォルダの既定）は起動時に自動で作られる。`pca_hook_log.jsonl` は hook が本体と同じフォルダに追記する記録。
 
@@ -88,8 +90,8 @@ OS を移すときは、まず 2.0 を読む。以下 2.1〜2.5 は部品ごと�
 2. 2.1：抽象ソケットを、ファイルのソケットに替える。→ `test_pca_perm_hook.py` と `test_pyxelcube_agents.py` の許可の確認を直して流す。
 3. 2.2：inotifywait をポーリングに替える（fswatch などの新しい依存は人間に確認）。→ `test_pca_bridge.py` を流す。
 4. 2.6 の修飾キー（Ctrl を使う操作）を、Cmd にするか Ctrl のままにするか人間に聞いて決める。
-5. 2.4：日本語入力の挙動を、人間に実機で観察してもらい、そのうえで推測の式を直す。
-6. 2.5・2.6 の残り（python3 コマンド、言語、窓の大きさ）。最後に 4 本のテストを全部流す。
+5. 2.7・2.4：日本語入力は、まず 2.7 の手順（SDL に届くかの確認と、切り替えの部品の追加）で進める。部品が使えない部分は、人間に実機で挙動を観察してもらい、そのうえで 2.4 の推測の式を直す。
+6. 2.5・2.6 の残り（python3 コマンド、言語、窓の大きさ）。最後に 6 本のテストを全部流す。
 
 **Windows の順番**（案）。**最初に、作りの方針を人間と決める。** 決まる前にコードを触らない。
 
@@ -98,11 +100,11 @@ OS を移すときは、まず 2.0 を読む。以下 2.1〜2.5 は部品ごと�
 - 案 c：tmux を使わず、Claude Code を子プロセスにして疑似端末で動かす。利点：WSL が要らない。難しさ：画面の読み取り（3 章の一覧）と仮想ターミナル（2.4）を作り直す大きな改造で、最も重い（2.3 参照）。
 - 決まったあとの順番：a は 2.5・2.6 だけを確かめ、WSL の中で 5 章のテストを流す。b は 2.3 → 2.1（TCP）→ 2.2 → 2.5 → 2.4 → 2.6。c は 2.3 → 2.4 → 3 章の文字列の読み直し → 2.1 → 2.2 → 2.5 → 2.6。各段で関係するテストを流す。
 
-**Linux のほかのディストリビューション**：多くはそのまま動く見込み（未確認）。日本語入力ソフト（ibus など。作者が確かめたのは fcitx5 ＋ mozc だけ。2.4）と、inotify-tools の有無を確かめる。
+**Linux のほかのディストリビューション**：多くはそのまま動く見込み（未確認）。日本語入力ソフト（ibus など。作者が確かめたのは fcitx5 ＋ mozc だけ。2.7・2.4）と、inotify-tools の有無を確かめる。
 
 **人間に確かめてもらうこと**（AI だけでは確かめられない。確かめるまで「完了」にしない）
 
-- 日本語入力の挙動（2.4）。AI がコードを直しても、人間が実機で打って確かめるまで完了にしない。
+- 日本語入力の挙動（2.7・2.4）。変換中の文字が入力欄に出るか、日本語/英語の札が切り替わるか、Ctrl+V とコピーが OS のクリップボードと行き来するか。AI がコードを直しても、人間が実機で打って確かめるまで完了にしない。
 - 修飾キーの好み（2.6）と、README の操作説明の直し方。
 - 本物の Claude Code での許可のやりとり。本物が実際に作業するので、人間の了解を得てから動かす。
 - 窓の大きさ・文字の見え方（2.6）。
@@ -149,12 +151,14 @@ OS を移すときは、まず 2.0 を読む。以下 2.1〜2.5 は部品ごと�
 
 OS ごとに仕組みが大きく違う。ここが最も壊れやすく、作者の環境（Raspberry Pi OS ＋ fcitx5 ＋ mozc）でしか確かめていない。
 
+**2026-12-10 の変更（仕様書 5-12）**：変換中の文字を SDL から直接受け取る部品ができた（2.7）。部品から変換中の文字が一度でも届いたあとは、下の「キーの届き方からの推測」はやめて、届いた文字が空でないかで決める。また、右上の「変換中」の札はなくなり、変換中の文字は入力欄に下線付きで出る。「あ」「A」の札は、切り替えの部品（fcitx5）があるときは部品から読み、クリックで切り替える。下の推測は、部品が使えない環境（2.7 の予備の部品になる場合）と、部品から最初の文字が届くまでの間に使う。下の「表示」の項の「変換中の札」は、古い版の説明である。
+
 - **入力欄**：`App._update_mode_keys`（`pyxelcube_agents.py` 約 3005 行）。WALK（3D の操作）と PROMPT（文字入力）の 2 モード。`pyxel.input_text` で届いた文字を `input_buf` に足し、Enter で `_send_input`（約 3094 行）。Ctrl+J で改行、Backspace、Esc（中断の送信）もここ。
 - **日本語の「変換中」の推測**：今の実装は、日本語入力ソフト（fcitx5 など）の状態を OS に問い合わせているわけではない。**キーの届き方から推測している。** 該当コードと定数は次のとおり。
   - 定数（約 286〜296 行）：`IME_GRACE_FRAMES`=1、`IME_ENTER_WAIT`=2、`IME_PRINTABLE_KEYS`（英字・数字・マイナス）。上のコメントに、作者の実機で分かった事実が書いてある（日本語入力オンのとき、英字キーを押しても `pyxel.input_text` に文字が来ない／確定の Enter の次のフレームに確定した文字が届く／変換中の Enter・Backspace・Esc は Pyxel にも届く）。
   - 状態（`App.__init__` 約 2725〜2729 行）：`ime_composing`（変換中と推測しているか）、`_ime_wait_text`、`_pending_enter`、`ime_state`（`"?"`・`"あ"`・`"A"`）。
   - 推測の本体（`_update_mode_keys` 内）：①英字キーを押したのに `input_text` が空なら、`IME_GRACE_FRAMES` フレーム待ち、それでも来なければ `ime_composing=True`。②文字が届いたら変換は終わり（`ime_composing=False`）。③Enter は変換中なら送らず、そうでなければ `IME_ENTER_WAIT` フレーム待ってから送る（確定の文字が来たら送信を取り消す）。④変換中の Backspace・Ctrl+J は何もしない。変換中（または待っている間）の Esc は、変換の取り消しとみなし、`ime_composing=False`・`_ime_wait_text=0`・`ime_state="あ"` にする（約 3079〜3083 行。Claude Code への中断は送らない）。⑤`ime_state` の「あ」「A」の切り替えは **Shift＋Ctrl を押したら入れ替える**という、作者の環境の設定に合わせた決め打ち。
-  - 表示：`_draw_ui`（約 5661 行）の「あ」「A」の札と、変換中の札（`t("ime_converting")`、`COMPOSING_LABEL_RIGHT`、`_composing_label_pos` 約 5712 行）。
+  - 表示：`_draw_ui`（約 5661 行）の「あ」「A」の札と、変換中の札（`t("ime_converting")`、`COMPOSING_LABEL_RIGHT`、`_composing_label_pos` 約 5712 行。**この札は 2026-12-10 になくした。上の注記と 2.7 を見る**。本体の描画からは消え、`pca_i18n.py` の文言 `ime_converting` だけが残っている）。
   - コマンドウィンドウ中は日本語を送らない：`_send_slash_keys`（約 3907 行）が `"!" <= ch <= "~"` の文字だけを tmux へ送る。
 - **ほかの OS で壊れそうな点（方針）**：
   - 「日本語入力オンのとき英字キーで `input_text` が来ない」は、fcitx5 ＋ SDL の組み合わせで見た挙動。macOS の IME や Windows の IME は、SDL に「変換中の文字」を `SDL_TEXTEDITING` として渡し、確定時に `SDL_TEXTINPUT` で渡すのが一般的。ただし Pyxel の `input_text` にどう見えるかは**未確認**。実機で次を調べてから推測の式を直す：英字キーを押したフレームに `input_text` が来るか、確定の Enter のフレームとの前後関係、変換中の Enter・Esc・Backspace が Pyxel にも届くか。
@@ -181,6 +185,47 @@ OS ごとに仕組みが大きく違う。ここが最も壊れやすく、作�
 - **ソケットの `select` と `MSG_PEEK`**：`PermServer.is_closed`（約 2538〜2548 行）が、`select.select` と `recv(1, socket.MSG_PEEK)` で相手が閉じたかを調べる。ソケットの種類を TCP やファイルのソケットに替えても同じ意味で動くか、Windows では特に確かめる（`select` は Windows ではソケットだけに使える）。
 - **終了の後始末**：`atexit.register(self._atexit_shutdown)`（約 3218 行）で、窓の × で閉じたときも引き継ぎメモを待ってから tmux を閉じる。窓を閉じたときにこの後始末が走るかは OS・起動の仕方で違いうる（未確認）。確かめるときは、本物の Claude Code を動かすので人間の了解を得る。
 - **パスの区切り**：本体はほぼ `pathlib.Path` で組み立てている。ただし `project_log_dir`（`pca_bridge.py` 約 217 行）の名前の規則、`_perm_cwd_ok`（約 3708 行、`Path.resolve().is_relative_to`）での作業フォルダの比べ方は、ドライブ名・大文字小文字の違う Windows で意図どおりか未確認。
+
+### 2.7 日本語入力とクリップボードの部品（`pca_ime.py`。2026-12-10 の作り）
+
+仕様は仕様書の 5-12。OS ごとに違う部分を、差し替えられる 3 つの部品に分けてある。本体（`pyxelcube_agents.py`）は部品の「約束」（`Protocol`）だけを使い、どの部品かは知らない。
+
+- **何に使っているか**：変換中の文字を入力欄に下線付きで描く／候補窓を入力欄のカーソルの近くに出す／入力欄左上の「あ」「A」の札のクリックで日本語・英語を切り替える／Ctrl+V の貼り付け／クリップボードウインドウの「コピー」（4.3）。
+- **3 つの部品と、今ある実装**（`pca_ime.py`）：
+
+| 部品（約束） | 持つもの | 今の実装 | 使えないときの予備 |
+|---|---|---|---|
+| `PreeditSource`（変換中の文字） | `name`・`preedit()`（変換中の文字。無ければ空文字）・`preedit_cursor()`（その中のカーソル位置）・`set_cursor_rect(x, y, w, h)`（候補窓の位置。Pyxel の画面座標）・`close()` | `SdlPreedit`：`SDL_AddEventWatch` で `SDL_TEXTEDITING`（0x302）と `SDL_TEXTEDITING_EXT`（0x305）を受ける。`set_cursor_rect` は画面座標を窓の座標に直し、**変わったときだけ** `SDL_SetTextInputRect` を呼ぶ | `NullPreedit`（常に空） |
+| `ImeSwitcher`（日本語/英語） | `name`・`can_toggle`・`state(now)`・`refresh()`・`toggle()` | `Fcitx5RemoteSwitcher`：`fcitx5-remote -n` の名前が `keyboard-` で始まれば `"A"`、それ以外は `"あ"`、読めなければ `"?"`。`-t` で切り替える。`state` は `STATE_POLL_SEC`（1 秒）ごとに聞き直す。応答待ちは `REMOTE_TIMEOUT_SEC`（0.5 秒） | `NullSwitcher`（`can_toggle` が `False`、状態は `"?"`） |
+| `Clipboard` | `name`・`get_text()`・`set_text(text)`（成功したら `True`） | `SdlClipboard`：`SDL_GetClipboardText`・`SDL_SetClipboardText` | `MemoryClipboard`（アプリの中だけで覚える。OS のクリップボードとは共有しない） |
+
+- **部品を増やす方法**：`PREEDIT_BACKENDS`・`SWITCHER_BACKENDS`・`CLIPBOARD_BACKENDS`（`pca_ime.py` の「部品の選び方」）の一覧に、**関数を 1 つ足すだけ**。各要素は `(sdl, screen_w, screen_h)` を受け取り、部品か `None`（その環境では使えない）を返す。例：`lambda sdl, w, h: MySwitcher() if MySwitcher.available() else None`。
+- **選び方**（`create_ime_kit`）：一覧を先頭から順に試し、**最初に作れた部品**を使う。作る途中で例外が出たら、その部品は飛ばして次へ。どれも作れなければ予備の部品。環境変数 `PCA_IME=off` なら、SDL も fcitx5 も見ず、予備の 3 つ（`NullPreedit`・`NullSwitcher`・`MemoryClipboard`）にする（テストが使う。5 章）。
+- **SDL の扱い**：
+  - `pca_ime.setup_env()` は **`pyxel.init` の前**に呼ぶ（`SDL_IME_SUPPORT_EXTENDED_TEXT=1` を入れ、長い変換中の文字が 31 バイトで切れないようにする）。`create_ime_kit` は **`pyxel.init` のあと**に呼ぶ（どちらも `App.__init__`、約 2720・2734 行）。
+  - `load_sdl` は、`sdl_candidates()` の名前（Linux は `libSDL2-2.0.so.0` と Pyxel の `libs` の中、Windows は `SDL2.dll`、macOS は `libSDL2-2.0.0.dylib` など）を順に `ctypes.CDLL` で読み、`SDL_WasInit(SDL_INIT_VIDEO)` が 0 でないものだけを使う。**0 でなければ「Pyxel と同じ SDL」**（映像がすでに初期化されている）で、変換中の文字のイベントもクリップボードも Pyxel の窓のものになる。0 なら別の SDL を読んだだけなので、使わず `None`（＝ SDL を使う部品は作られず、予備になる）。
+  - 作者の環境の実験（仕様書 5-12）：Pyxel 3.0.3 は OS の SDL2 を共有しており、同じプロセスから同じ SDL を呼べる。SDL は fcitx5 と D-Bus で話す。
+- **本体側のつながり**（`pyxelcube_agents.py`、約行）：
+  - `App._update_ime_backend`（約 3170 行）：毎フレーム、`preedit()` が空でなければ `_preedit_seen=True`。切り替えの部品が `can_toggle` なら `ime_state` を部品から読む。
+  - `_update_mode_keys` の中（約 3100 行）：`_preedit_seen` が True のあとは、変換中かを「`preedit()` が空でない、または終わって `IME_END_GRACE_FRAMES`（2）フレーム以内」で決める（確定の Enter・取り消しの Esc・Backspace を送信・中断・削除にしないため）。`_preedit_seen` が False のあいだは 2.4 の推測。Ctrl+V は `sanitize_paste`（改行を `\n` にそろえ、タブは空白 4 つ、制御文字は捨てる）を通し、`PASTE_MAX_CHARS`（20000、約 295 行）で切って入力の末尾に足す。
+  - 候補窓の位置（約 2936 行）：PROMPT の間、入力欄のカーソルの位置で `set_cursor_rect` を呼ぶ。
+  - 「あ」「A」の札のクリック（約 5836 行）：PROMPT にして、`can_toggle` なら `toggle()`、成功したら `refresh()` で札を更新する。
+  - 変換中の文字の描画（約 5920〜5995 行）：入力の末尾に下線付きで差し込み、変換中のカーソル位置に縦線を出す。`input_buf` は変えない。
+
+#### 別の OS へ移すときの手順（見立て。実機では未確認）
+
+1. 人間に OS・日本語入力ソフトを聞く（2.0 の最初の一歩と同じ）。
+2. **変換中の文字とクリップボードは、SDL に届く OS ならそのまま動く見込み（未確認）**。`sdl_candidates` に Windows・macOS の SDL の名前はすでに入っているが、その OS の Pyxel が SDL をどこに置くか、`SDL_WasInit` が 0 以外になるかは確かめていない。確かめ方：`PCA_IME` を付けずに `--no-claude` で起動し、PROMPT で日本語を打って下線付きの文字が出るか、Ctrl+V・「コピー」が OS のクリップボードと行き来するかを、**人間に実機で**見てもらう。出ない・動かないときは、`load_sdl` が `None` を返していないか（名前の候補が合っているか）から調べる。
+3. **切り替えの部品は fcitx5 専用**（`Fcitx5RemoteSwitcher`）。ibus（Linux）・Windows・Mac では、新しい `ImeSwitcher` を作って `SWITCHER_BACKENDS` に足す。部品が持つもの：
+   - `name`：部品の名前（文字列）
+   - `can_toggle`：切り替えができるなら `True`
+   - `state(now)`：今の状態を `"あ"`・`"A"`・`"?"` で返す。`now` は `time.monotonic()` の値。毎フレーム呼ばれるので、聞き直すのは一定間隔（今は 1 秒）にして、あいだは前の答えを返す
+   - `refresh()`：今すぐ聞き直して返す（クリックの直後に呼ばれる）
+   - `toggle()`：日本語と英語を切り替える。成功したら `True`（本体は、`True` のときだけ `refresh()` で札を直す）
+   - 実装の案（どれも未確認）：ibus なら `ibus engine` コマンド（引数なしで今のエンジン名を出し、引数でエンジンを変えられる）を使う。Windows・Mac は OS の入力ソースの API を `ctypes` で呼ぶか、OS のコマンドを使う。新しい依存を増やすかは人間に確認する。`available()` のように「その環境で使えるか」を返すものを作り、使えなければ `None` を返す形にすると、一覧の先頭に足しても他の環境を壊さない。
+4. **部品が無い環境でも動く**：切り替えの部品が無ければ `NullSwitcher` になり、札は 2.4 の推測（Shift＋Ctrl の決め打ち）で表示される。札を押しても何も切り替わらない（`can_toggle` が `False`）。変換中の文字の部品が無ければ `NullPreedit` になり、変換中かどうかは 2.4 の推測（仕様書 5-5）になる。クリップボードの部品が無ければ `MemoryClipboard` になり、コピーと貼り付けがこのアプリの中だけで行き来する。どれも動作は止まらない。
+5. 札の表示が OS の実際の状態と合わなくなるのは、動作には響かない。直すか、札を消すかは人間に確認する（2.4 と同じ）。
+6. テスト：新しい部品の単体テストを `test_pca_ime.py` に足す（偽の `run` や偽の SDL を渡す書き方に合わせる。5 章）。完了にするのは、人間が実機で確かめてから。
 
 ## 3. Claude Code の版が変わったら見直すところ
 
@@ -247,6 +292,7 @@ OS ごとに仕組みが大きく違う。ここが最も壊れやすく、作�
 | 当たり判定（家具を置いたら必ず足す） | `_build_obstacles`（約 727 行：机・椅子・壁・ドア・書棚・植木の長方形）、`_build_circles`（約 760 行：丸テーブル）。経路探索のマス目は `NavGrid`（約 976 行、`NAV_CELL`）がこの障害物から作る |
 | カメラ | `OFFICE_CAMERA_EYE`（約 315 行）、`Layout.camera_eye`・`camera_target`・`zoom_min`・`zoom_max`、会話のカメラ `TALK_CAM_*`（約 246〜255 行） |
 | 窓の大きさ・画面の部品の位置 | `OFFICE_SCREEN_W`・`H`・`OFFICE_DISPLAY_SCALE`（約 258〜260 行）、履歴・入力欄 `HISTORY_*`・`INPUT_*`（約 267〜279 行）、会話ダイアログ `DLG_*`（約 468〜474 行）、コマンドウィンドウ `SLASH_*`（約 502〜511 行）。描画は `_draw_ui`（約 5661 行）・`_draw_claude`（約 4677 行） |
+| クリップボードウインドウ（履歴や返事の文をなぞって選び、コピーする窓） | 4.3 |
 | 表示する文字 | `pca_i18n.py` の `MESSAGES`。キーごとに `"ja"`・`"en"` の両方を書く（片方だけだと言語によって `KeyError`）。言語を足すなら `LANGS` と `detect_lang`・`parse_args` の `--lang` を直す |
 | 起動時のスプラッシュ | `pca_splash.py`（`Splash`、`TEXT_POWERED`、`PYXEL_LOGO`）。**Pyxel のロゴと「Powered by Pyxel」は残す**（6 章） |
 
@@ -265,14 +311,32 @@ OS ごとに仕組みが大きく違う。ここが最も壊れやすく、作�
 - 保存形式を作ったら、読み込み失敗時は既定の配置に戻す（起動できなくなるのを防ぐ）。
 - 変更したら、5 章のテストと、README・`docs/method_spec.md` の説明を直す。
 
+### 4.3 クリップボードウインドウ（2026-12-10 の作り）
+
+履歴の行や会話のダイアログの返事をクリックすると開く窓。文をなぞって範囲を選び、「コピー」で OS のクリップボードへ入れる（仕様は仕様書 5-12）。
+
+- **計算と描画を分けてある**：
+  - `pca_clipwin.py`：**Pyxel を使わない計算だけ**。`layout(text, cols, width)` が文を桁数で折り返して各行の `(start, end)` を返す。`ClipView(text, cols, rows_visible, width)` が、折り返し・スクロール・選択の状態と、マウスの位置から文字の位置を求める計算（`hit`・`press`・`drag`・`release`・`highlight_spans` など）を持つ。最初は全文が選ばれている。字の幅（半角 1・全角 2）は、呼び出し側が関数 `width(ch)` で渡す（本体は `_char_cols(font_safe(c, self.ui_codes))`）。
+  - 描くのは本体の `App._draw_clip`（約 4530 行）。全部描いたあと、一番上に重ねる（約 6088 行）。選んだ範囲は `highlight_spans` の結果の位置に、背景の色（`CLIP_SEL_COLOR`）を塗って示す。
+- **開く場所**（どちらも `App._open_clip(text)`、約 4440 行を呼ぶ。空白だけの文では開かない）：
+  - 履歴欄の行のクリック（約 5857 行）：その行を含む**発言まるごと**。履歴は行ごとに発言の番号 `history_msg` を持ち、発言の元の文を `history_texts` に覚える。履歴の上限 `HISTORY_MAX` で古い行を捨てるとき、行が無くなった発言の文も捨てる。スクロールバーのクリックは今までどおり。
+  - 会話のダイアログ（`_click_talk_dialog`、約 4409 行）の文字のクリック：そこに出ている**返事の全文**（`_talk_clip_text`、約 4429 行）。許可の依頼を出している間は開かない。
+  - 別の場所から開きたいときは、その場所のクリックから `_open_clip(text)` を呼ぶだけでよい。
+- **操作**（`_update_clip`、約 4450 行）：なぞって選ぶ／Shift＋クリックで範囲の終わりだけ動かす／窓の上下の外までなぞると自動でスクロール／ホイール・PageUp・PageDown・スクロールバー／Ctrl+A で全部選ぶ／「コピー」か Ctrl+C でコピー（`_clip_copy`、約 4497 行。`ime_kit.clipboard.set_text` に入れて窓を閉じ、履歴に灰色で「コピーしました（N 文字）」と出す。範囲が空なら何もしない）／Esc か「閉じる」で閉じる。窓が開いている間は、ほかの操作（歩く・入力欄・Claude Code への Esc）を受け付けない。Esc は中断を送らない。許可の依頼が来たら、次のフレームで閉じる。
+- **定数**（`CLIP_*`、約 480〜490 行）：`CLIP_X`・`CLIP_Y`・`CLIP_W`・`CLIP_H`（窓の位置と大きさ。既定は 20・8・600・280）、`CLIP_BODY_X`・`CLIP_BODY_Y`（本文の左上）、`CLIP_COLS`・`CLIP_ROWS`（本文の桁数・行数。窓の大きさと `UI_CHAR_W`・`UI_LINE_H` などから計算される）、`CLIP_BTN_Y`（ボタンの行の y）、`CLIP_BG_COLOR`（背景の色）、`CLIP_SEL_COLOR`（選んだ範囲の背景の色）。窓の大きさを変えるときは `CLIP_X`〜`CLIP_H` を直せば、桁数・行数・ボタンの位置はついてくる。
+- **文言**：`pca_i18n.py` の `clip_title`・`clip_copy`・`clip_close` など（日本語・英語の両方）。
+- 直したら、`test_pca_clipwin.py`（折り返し・選択・スクロールの計算）と、`test_pyxelcube_agents.py` の 175〜186 番（操作）を流す。
+
 ## 5. 変えたあとの確認（テスト）
 
-テストは 4 本。リポジトリのルートで、**Pyxel 3.0.3 を入れた venv の python** で実行する（Pyxel 3.0 の `pyxel.cube` が必要。Python 3.11 以上）。
+テストは 6 本。リポジトリのルートで、**Pyxel 3.0.3 を入れた venv の python** で実行する（Pyxel 3.0 の `pyxel.cube` が必要。Python 3.11 以上）。
 
 ```
 <Pyxel 3.0.3 を入れた venv の python> test_pca_bridge.py
 <Pyxel 3.0.3 を入れた venv の python> test_pca_perm_hook.py
 <Pyxel 3.0.3 を入れた venv の python> test_pca_splash.py
+<Pyxel 3.0.3 を入れた venv の python> test_pca_ime.py
+<Pyxel 3.0.3 を入れた venv の python> test_pca_clipwin.py
 <Pyxel 3.0.3 を入れた venv の python> test_pyxelcube_agents.py
 ```
 
@@ -281,8 +345,12 @@ OS ごとに仕組みが大きく違う。ここが最も壊れやすく、作�
 | `test_pca_bridge.py` | `TmuxControl`（偽の `run` で、送るコマンドの形を確認）、`project_log_dir`、`LogReader`、`LogWatcher`（偽の `popen`）、`Bridge`、`permission_screen_open`、`prompt_display` | 出ない | 短い |
 | `test_pca_perm_hook.py` | hook の「写し」（一時フォルダに作る）を、本物と同じ `python3 -I <フルパス>` で起動し、偽の待ち受け（`AF_UNIX`）と往復 | 出ない | 短い |
 | `test_pca_splash.py` | スプラッシュ（`SDL_VIDEODRIVER=offscreen`） | 出ない | 短い |
-| `test_pyxelcube_agents.py` | 本体の操作テスト（番号付き。キー入力・描画・移動・許可・会話ダイアログ・`--claude` の動き）。本物の tmux・claude・hook は使わない | **開く** | 4 本合わせて約 6 分で、そのほとんどを占める |
+| `test_pca_ime.py` | `pca_ime.py` の部品。偽の SDL・偽の `run` を渡し、本物の SDL・クリップボード・fcitx5 には触らない。`pyxel.init` も要らない | 出ない | 短い |
+| `test_pca_clipwin.py` | `pca_clipwin.py` の折り返し・選択・スクロールの計算。Pyxel を使わない | 出ない | 短い |
+| `test_pyxelcube_agents.py` | 本体の操作テスト（番号付き。キー入力・描画・移動・許可・会話ダイアログ・`--claude` の動き）。本物の tmux・claude・hook は使わない | **開く** | 6 本合わせて約 12 分で、そのほとんどを占める |
 
+- **待ち時間の上限（timeout）は 1500 秒にする**。6 本合わせて約 12 分かかる。上限が短い道具で流すときは、背景で実行して終わりを待つか、1 本ずつ流す。
+- **`test_pyxelcube_agents.py` は、先頭で環境変数 `PCA_IME=off` を入れる**（`os.environ.setdefault`）。日本語入力の部品を予備（`NullPreedit`・`NullSwitcher`・`MemoryClipboard`）にして、テストが本物の fcitx5 や OS のクリップボードに触らないようにするため。そのうえで、175〜186 番（日本語入力とクリップボード）は、偽の部品 `FakePreedit`・`FakeSwitcher`・`FakeClipboard`（同じファイルの中に定義）を `p_fake(ap, preedit=..., switcher=..., clipboard=...)` で `app.ime_kit` に差し込み、使い終わったら `p_unfake_all()` で戻す。部品を使う新しいテストも、この書き方に合わせる。
 - 一時ファイルは `.test_tmp/` に作られる（消されずに残る）。場所は環境変数で変えられる：`PCA_BRIDGE_TEST_TMP`・`PCA_HOOK_TEST_TMP`・`OFFICE3D_TEST_TMP`。
 - `test_pyxelcube_agents.py` は窓を開く。画面の出ない環境（SSH だけなど）では、仮想ディスプレイが要る（作者は実機のデスクトップで実行。仮想ディスプレイでの実行は未確認）。
 - 結果は、末尾の件数と `NG:` の行で見る。落ちたら、落ちた番号の `check(...)` の文を読んで、仕様を変えた結果なのか確かめる。
@@ -319,9 +387,9 @@ OS ごとに仕組みが大きく違う。ここが最も壊れやすく、作�
 
 ## 7. 改造のあとに更新するもの（チェックリスト）
 
-- [ ] 5 章の 4 本のテストが通る（落ちる理由が仕様の変更なら、期待値を直し、理由を説明する）
+- [ ] 5 章の 6 本のテストが通る（落ちる理由が仕様の変更なら、期待値を直し、理由を説明する）
 - [ ] README（日本語・英語）の「必要なもの」「引数」「重要事項」「確かめた環境」
 - [ ] `docs/method_spec.md`（メソッド別の仕様書。行番号が古くなりやすいので、行番号ではなく名前で探す）
 - [ ] `pca_i18n.py` の文言（日本語・英語の両方）
-- [ ] `APP_VERSION`（`pyxelcube_agents.py` 約 45 行）と、README・テストの版の確認（テストに `0.90` を見る確認がある。約 10727 行）
+- [ ] `APP_VERSION`（`pyxelcube_agents.py` 約 47 行）と、README・テストの版の確認（テストに `1.0` を見る確認がある。約 10687 行）
 - [ ] 6 章の重要事項・MIT の表示・謝辞が残っている

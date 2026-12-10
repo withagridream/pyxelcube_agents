@@ -14,6 +14,8 @@ import shlex
 from pathlib import Path
 
 os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
+# 日本語入力の部品は予備（推測・アプリ内クリップボード）にする。テストで本物のクリップボードや fcitx5 に触らないため
+os.environ.setdefault("PCA_IME", "off")
 # 許可の待ち受けの名前：指定が無ければ実行ごとの名前にする（本番の名前 pyxelcube_agents_perm にはつながない）
 os.environ.setdefault("PCA_PERM_SOCKET", f"pca_test_o3d_default_{os.getpid()}")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -5195,7 +5197,7 @@ for _ in range(O.IME_ENTER_WAIT + 3):
     p_frame(ap)
 check(ap.history[n0:] == ["> dup"], f"108: Enter を続けて押したら1回だけ送られない {ap.history[n0:]}")
 
-# 109. 変換中の推測：英字キーを押して input_text が来ない → IME_GRACE_FRAMES 後に ime_composing=True、「変換中」の札（色8の四角）が入力欄の枠の上の線の右端
+# 109. 変換中の推測：英字キーを押して input_text が来ない → IME_GRACE_FRAMES 後に ime_composing=True（5-12 から「変換中」の札は描かない）
 ap = p_prompt_app()
 check(ap.ime_composing is False, "109: 前提：最初から変換中")
 p_letter(ap)
@@ -5211,7 +5213,8 @@ UI_LINE_H_ = O.UI_LINE_H
 
 
 def p_label_info(app):
-    """「変換中」の札：(文字の x, y) と、色8の画素の外接長方形 (x0, y0, x1, y1)。無ければ None。"""
+    """「変換中」の札（5-12 で廃止）の探し方：(文字の x, y) と、色8の画素の外接長方形 (x0, y0, x1, y1)。無ければ None。
+    札が描かれていないことを確かめるために残してある（変換中でも None になるのが正しい）。"""
     _, ui = p_texts(app)
     lab = [t for t in ui if t[2] == "変換中"]
     app.draw()
@@ -5224,15 +5227,10 @@ def p_label_info(app):
 
 
 info = p_label_info(ap)
-check(info is not None and info[0] is not None and info[1] is not None, f"109: 変換中の札（文字・色8の四角）が出ていない {info}")
-if info and info[1]:
-    x0, y0, x1, y1 = info[1]
-    check(O.COMPOSING_LABEL_RIGHT - 3 <= x1 <= O.COMPOSING_LABEL_RIGHT and x0 > P_IX + P_IW // 2 - 60 and y0 < P_IY <= y1,
-          f"109: 札が入力欄の枠の上の線の右端（x=COMPOSING_LABEL_RIGHT）にない {info[1]}（入力欄 {P_IX},{P_IY},{P_IW},{P_IH}）")
-    check(x1 - x0 + 1 >= 30 and y1 - y0 + 1 >= 10, f"109: 札の四角が小さい {info[1]}")
+check(info is None, f"109: 変換中でも「変換中」の札は描かれないはずが、出ている {info}")
 # 変換中でなければ札は出ない
 ap_n = p_prompt_app()
-check(p_label_info(ap_n) is None, "109: 変換中でないのに札（色8）が出ている")
+check(p_label_info(ap_n) is None, "109: 変換中でないのに札（色8）が出ている")  # 変換中でない場合も札は無い
 # 英字キーと同じフレームに input_text が来れば（日本語入力オフ）変換中にならない
 ap = p_prompt_app()
 p_letter(ap, text="a")
@@ -5418,9 +5416,10 @@ sent114 = ap.history[n0:]
 check(sent114 == ["> 日本語abcd"], f"114: 9) 最後に '> 日本語abcd' の行が1つだけ送られない {sent114}")
 check(ap.input_buf == "" and ap.ime_composing is False and ap.mode == "PROMPT", "114: 送信のあと入力欄が空・PROMPT のままでない")
 
-# 115. 長い入力で「変換中」の札と入力欄の文字が重なるかを PNG に書き出す（合否は書けたことだけ。重なれば報告）
+# 115. 長い入力（変換中）でも「変換中」の札は描かれず、入力欄の文字が枠の右の内側（HISTORY_X + HISTORY_W - UI_PAD）を超えない。PNG にも書き出す
 ime_overlap = []
 cols115 = O.UI_COLS
+INNER_RIGHT = O.HISTORY_X + O.HISTORY_W - O.UI_PAD  # 入力欄の枠の右の内側
 for tag115, text115 in (("1行", "a" * 40), ("3行目が右端まで", "a" * (cols115 * 2 + cols115 - 2)), ("3行目が右の手前", "a" * (cols115 * 2 + 80)),
                          ("全角で3行目が右端まで", "あ" * (cols115 * 3 // 2 - 1))):
     ap = p_prompt_app(55, 2)
@@ -5428,21 +5427,17 @@ for tag115, text115 in (("1行", "a" * 40), ("3行目が右端まで", "a" * (co
     p_composing(ap)
     _, ui = p_texts(ap)
     info = p_label_info(ap)
-    rows = [t for t in ui if t[1] >= P_IY and t[2] != "変換中"]
+    check(info is None, f"115: {tag115} 変換中でも札が描かれている {info}")
+    rows = [t for t in ui if t[1] >= P_IY and t[0] >= ap._input_text_x()]
     font = ap.ui_font
-    bb = info[1] if info else None
-    over = False
-    if bb:
-        for (rx, ry, rs, _c) in rows:
-            rw = font.text_width(rs)
-            if rx < bb[2] + 1 and bb[0] < rx + rw and ry < bb[3] + 1 and bb[1] < ry + O.UI_LINE_H - 2:
-                over = True
-    ime_overlap.append((tag115, over, bb))
+    far = max((r[0] + font.text_width(r[2]) for r in rows), default=0)
+    check(far <= INNER_RIGHT, f"115: {tag115} 入力の文字が枠の右の内側 {INNER_RIGHT} を超えた {far}")
+    ime_overlap.append((tag115, far))
     if tag115 == "3行目が右端まで":
         h_write_png(H_SHOT_DIR3 / "ime_long.png", 1)
 ok115 = (H_SHOT_DIR3 / "ime_long.png").exists() and (H_SHOT_DIR3 / "ime_long.png").stat().st_size > 1000
 check(ok115, "115: ime_long.png を書けなかった")
-print("(115) 変換中の札と入力欄の文字の重なり（場面, 重なる, 札の外接長方形）", ime_overlap, "→", str(H_SHOT_DIR3 / "ime_long.png"))
+print("(115) 入力欄の文字の右端（場面, 右端のx）", ime_overlap, "枠の右の内側", INNER_RIGHT, "→", str(H_SHOT_DIR3 / "ime_long.png"))
 
 
 # ---- ここから日本語入力の状態の札（ime_state）・Ctrl+J の改行・変換中の札の位置の項目（116〜121） ----
@@ -5595,9 +5590,9 @@ for st117, bg117 in (("?", 5), ("あ", 8), ("A", 3)):
         _, ui = p_texts(ap)
         rows = [t for t in ui if t[1] >= P_IY and t[0] != P_IX + 6]
         check(rows and all(r[0] == ap._input_text_x() and r[0] > bx + bw for r in rows), f"117: {mode117}・{st117} 入力欄の文字が札の右から始まらない {[r[:2] for r in rows]}")
-        right = O.COMPOSING_LABEL_RIGHT - (ap.ui_font.text_width("変換中") + 4) - 4  # 「変換中」の札の左端の手前まで
-        check(all(r[0] + ap.ui_font.text_width(r[2]) <= right for r in rows), f"117: {mode117}・{st117} 入力欄の文字が札の左端の手前を超える")
-        check(ap._input_cols() == (right - ap._input_text_x()) // O.UI_CHAR_W and ap._input_cols() < O.UI_COLS, f"117: _input_cols が札のぶん狭くない {ap._input_cols()}")
+        right = O.HISTORY_X + O.HISTORY_W - O.UI_PAD  # 枠の右の内側まで（「変換中」の札は廃止）
+        check(all(r[0] + ap.ui_font.text_width(r[2]) <= right for r in rows), f"117: {mode117}・{st117} 入力欄の文字が枠の右の内側を超える")
+        check(ap._input_cols() == (O.HISTORY_X + O.HISTORY_W - O.UI_PAD - ap._input_text_x()) // O.UI_CHAR_W and ap._input_cols() < O.UI_COLS, f"117: _input_cols が「あ/A」の札のぶん狭くない {ap._input_cols()}")
         # 文字の画素が札の長方形に入らない
         ap.draw()
         inside = 0
@@ -5770,37 +5765,30 @@ for _ in range(O.IME_GRACE_FRAMES + 3):
     p_frame(ap)
 check(ap.ime_composing is False and ap.ime_state == "?", f"119: Ctrl+J のあと変換中・状態が変わった {ap.ime_composing} {ap.ime_state!r}")
 
-# 120. 変換中の札が枠の上の線の右端で、入力欄の文字（3行目が右端まで埋まっても）と重ならない
+# 120. 変換中でも札は描かれず、入力欄の文字（3行目が右端まで埋まっても）が枠の右の内側を超えず、履歴の枠・右の線を壊さない
 ov120 = []
 for tag120, mk in (("1行", lambda a: "a" * 30), ("3行目が右端まで", lambda a: "a" * (a._input_cols() * 3)),
                    ("全角3行いっぱい", lambda a: "あ" * (a._input_cols() * 3 // 2)), ("改行3行・右端まで", lambda a: "\n".join(["z" * a._input_cols()] * 3))):
     ap = p_prompt_app(67)
-    for k in range(12):  # 履歴にも横いっぱいの行を入れる（札が履歴の文字にかからないか）
+    for k in range(12):  # 履歴にも横いっぱいの行を入れる
         ap._add_history("h" * (O.UI_COLS - 2))
     txt = mk(ap)
     ap.input_buf = txt
     p_composing(ap)
     check(ap.ime_composing, f"120: {tag120} 前提：変換中にならない")
     info = p_label_info(ap)
-    check(info is not None and info[1] is not None, f"120: {tag120} 札が出ない")
-    if not info or not info[1]:
-        continue
-    x0, y0, x1, y1 = info[1]
-    check(y0 < P_IY <= y1 and y1 <= P_IY + O.UI_LINE_H and O.COMPOSING_LABEL_RIGHT - 3 <= x1 <= O.COMPOSING_LABEL_RIGHT, f"120: {tag120} 札が枠の上の線の右端（x=COMPOSING_LABEL_RIGHT）にない {info[1]} 枠の上の線 y={P_IY}")
+    check(info is None, f"120: {tag120} 変換中でも札が描かれている {info}")
     rows_t, rows = p_shown_rows(ap)
-    hit = [r for r in rows if r[0] < x1 + 1 and x0 < r[0] + ap.ui_font.text_width(r[2]) and r[1] < y1 + 1 and y0 < r[1] + O.UI_LINE_H - 2]
-    check(not hit, f"120: {tag120} 入力欄の文字と札が重なる {[(r[2][-5:], r[1]) for r in hit]}")
-    # 履歴の文字との重なり
-    hist_rows = [(HX_ := P_HX + O.UI_PAD, P_HY + O.UI_PAD + k * O.UI_LINE_H, row) for k, row in enumerate(ap.history[ap.history_scroll:ap.history_scroll + O.HISTORY_ROWS])]
-    hhit = [r for r in hist_rows if r[0] < x1 + 1 and x0 < r[0] + ap.ui_font.text_width(r[2]) and r[1] < y1 + 1 and y0 < r[1] + O.UI_LINE_H - 2]
-    check(not hhit, f"120: {tag120} 履歴の文字と札が重なる {[(r[2][:5], r[1]) for r in hhit]}")
-    # スクロールバーの溝との重なり（記録のみ）
-    tx_, ty_, tw_, th_ = ap._scroll_track()
-    ov120.append((tag120, (x0, y0, x1, y1), (y1 >= ty_ and x1 >= tx_ and y0 < ty_ + th_ and x0 < tx_ + tw_)))
+    far = max((r[0] + ap.ui_font.text_width(r[2]) for r in rows), default=0)
+    check(far <= O.HISTORY_X + O.HISTORY_W - O.UI_PAD, f"120: {tag120} 入力の文字が枠の右の内側を超えた {far}")
+    # 履歴の枠の下の線（色5）が全幅で欠けていない（札が線を覆っていた旧仕様の名残の確認）
+    ap.draw()
+    hist_bottom = P_HY + P_HH - 1
+    check(all(pyxel.screen.pget(xx, hist_bottom) == 5 for xx in range(P_HX, P_HX + P_HW)), f"120: {tag120} 履歴の枠の下の線が欠けている")
+    ov120.append((tag120, far))
     if tag120 == "3行目が右端まで":
-        ap.draw()
         h_write_png(H_SHOT_DIR3 / "ime_badge_top.png", 1)
-print("(120) 札の外接長方形と、履歴のスクロールバーの溝にかかるか", ov120)
+print("(120) 入力の文字の右端", ov120)
 
 # 121. 英字の直後（変換中と推測する前）の Esc で中断の行が出ず、そのあと変換中にもならない
 for off121 in range(0, O.IME_GRACE_FRAMES + 3):
@@ -5863,7 +5851,7 @@ p_enter(ap)
 p_send(ap, "ok")
 check(ap.history[-1] == "> ok" and len(ap.history) == 1, f"122: 空白の送信のあと普通の送信ができない {ap.history}")
 
-# 123. 変換中の札が履歴の枠の線・スクロールバー（溝もつまみも、履歴が10行以上のとき）・入力欄の文字（3行目が右端まで埋まっても）と重ならない
+# 123. 変換中でも札は描かれず、履歴の枠の線・スクロールバー（溝もつまみも、履歴が10行以上のとき）が欠けず、入力欄の文字が枠の右の内側を超えない
 H_SHOT_DIR4 = TMP_DIR / "talk_shots4"
 H_SHOT_DIR4.mkdir(parents=True, exist_ok=True)
 tx_, ty_, tw_, th_ = O.App._scroll_track(h_app(72, 1))
@@ -5880,46 +5868,18 @@ for tag123, nhist, scroll123, mk in (("履歴10行・一番下", 10, "bottom", l
     ap.input_buf = mk(ap)
     p_composing(ap)
     check(ap.ime_composing, f"123: {tag123} 前提：変換中にならない")
-    # 履歴のスクロール位置は p_composing のフレームでも変わらない（行を足していない）
     info = p_label_info(ap)
-    check(info is not None and info[1] is not None, f"123: {tag123} 札が出ない")
-    if not info or not info[1]:
-        continue
-    x0, y0, x1, y1 = info[1]
-    cols_box.append((tag123, info[1]))
+    check(info is None, f"123: {tag123} 変換中でも札が描かれている {info}")
     hist_bottom = P_HY + P_HH - 1   # 履歴の枠の下の線
-    check(y0 > hist_bottom, f"123: {tag123} 札が履歴の枠の下の線（y={hist_bottom}）にかかる {info[1]}")
-    check(y0 < P_IY <= y1, f"123: {tag123} 札が入力欄の上の線（y={P_IY}）に重なっていない {info[1]}")
-    # 履歴の枠の右の線・スクロールバーの溝（x 範囲）から離れている
-    check(x1 < tx_, f"123: {tag123} 札がスクロールバーの溝（x={tx_}〜）にかかる {info[1]}")
-    check(x1 < P_HX + P_HW - 1, f"123: {tag123} 札が枠の右の線にかかる")
-    # 画素：履歴の枠の下の線（色5）・スクロールバー（色1・つまみ7）が、札の長方形の外で欠けていない
     ap.draw()
-    line_ok = all(pyxel.screen.pget(xx, hist_bottom) in (5,) for xx in range(x0, x1 + 1))
-    check(line_ok, f"123: {tag123} 履歴の枠の下の線が札の幅の所で欠けている")
+    check(all(pyxel.screen.pget(xx, hist_bottom) == 5 for xx in range(P_HX, P_HX + P_HW)), f"123: {tag123} 履歴の枠の下の線が欠けている")
     if nhist > O.HISTORY_ROWS:
         groove = [pyxel.screen.pget(tx_ + tw_ // 2, yy) for yy in range(ty_, ty_ + th_)]
         check(1 in groove and 7 in groove and all(c in (1, 7) for c in groove), f"123: {tag123} スクロールバーの溝・つまみの画素が欠けた／色が混じった {sorted(set(groove))}")
-    # 札の長方形に重なる色5・色7の文字・線が無い（札の中は 色8＋白い文字だけ）
-    inside = {}
-    for yy in range(y0, y1 + 1):
-        for xx in range(x0, x1 + 1):
-            c = pyxel.screen.pget(xx, yy)
-            inside[c] = inside.get(c, 0) + 1
-    check(set(inside) <= {8, 7}, f"123: {tag123} 札の中に色8・白以外がある {inside}")
-    # 入力欄の文字との重なり
     rows_t, rows = p_shown_rows(ap)
-    hit = [r for r in rows if r[0] < x1 + 1 and x0 < r[0] + ap.ui_font.text_width(r[2]) and r[1] < y1 + 1 and y0 < r[1] + O.UI_LINE_H - 2]
-    check(not hit, f"123: {tag123} 入力欄の文字と札が重なる {[(r[2][-5:], r[1]) for r in hit]}")
-    # 入力欄の文字の右端は札の左端の手前（余白 4 以上）
     far = max((r[0] + ap.ui_font.text_width(r[2]) for r in rows), default=0)
-    check(far <= x0 - 4 + 1 or not any(r[1] + O.UI_LINE_H - 2 > y0 for r in rows) or far <= x0, f"123: {tag123} 入力欄の文字が札の左端に近すぎる 文字の右端 {far} 札の左端 {x0}")
-    # 履歴の文字との重なり
-    hist_rows = [(P_HX + O.UI_PAD, P_HY + O.UI_PAD + k * O.UI_LINE_H, row) for k, row in enumerate(ap.history[ap.history_scroll:ap.history_scroll + O.HISTORY_ROWS])]
-    hhit = [r for r in hist_rows if r[0] < x1 + 1 and x0 < r[0] + ap.ui_font.text_width(r[2]) and r[1] < y1 + 1 and y0 < r[1] + O.UI_LINE_H - 2]
-    check(not hhit, f"123: {tag123} 履歴の文字と札が重なる")
-    if tag123 == "履歴40行・一番上":
-        pass
+    cols_box.append((tag123, far))
+    check(far <= O.HISTORY_X + O.HISTORY_W - O.UI_PAD, f"123: {tag123} 入力の文字が枠の右の内側を超えた {far}")
 # 前回と同じ場面の PNG：履歴を横いっぱいの行で埋め、入力欄の3行目まで a で埋め、変換中にする
 ap = p_prompt_app(67)
 for k in range(12):
@@ -5929,7 +5889,7 @@ p_composing(ap)
 ap.draw()
 h_write_png(H_SHOT_DIR4 / "ime_badge_fixed.png", 1)
 check((H_SHOT_DIR4 / "ime_badge_fixed.png").stat().st_size > 1000, "123: ime_badge_fixed.png を書けなかった")
-print("(123) 札の外接長方形", cols_box, "入力欄の桁数", ap._input_cols(), "→", str(H_SHOT_DIR4 / "ime_badge_fixed.png"))
+print("(123) 入力の文字の右端", cols_box, "入力欄の桁数", ap._input_cols(), "→", str(H_SHOT_DIR4 / "ime_badge_fixed.png"))
 
 
 # ---------------------------------------------------------------------------
@@ -10723,8 +10683,8 @@ for fh, wk in ((0.0, 0.0), (47.0, 24.0), (100.0, 100.0)):
 
 
 
-# 168. 名前と版：APP_NAME は pyxelcube_agents、APP_VERSION は 0.90（窓の題に使う）
-check(pyxelcube_agents.APP_VERSION == "0.90" and pyxelcube_agents.APP_NAME == "pyxelcube_agents",
+# 168. 名前と版：APP_NAME は pyxelcube_agents、APP_VERSION は 1.0（窓の題に使う）
+check(pyxelcube_agents.APP_VERSION == "1.0" and pyxelcube_agents.APP_NAME == "pyxelcube_agents",
       f"168: APP_NAME/APP_VERSION が違う {pyxelcube_agents.APP_NAME} {pyxelcube_agents.APP_VERSION}")
 
 # ---------------------------------------------------------------------------
@@ -11026,6 +10986,721 @@ if real_codes:
     out_ = O.font_safe("".join(O.GLYPH_SUBSTITUTES), real_codes)
     check(all(ord(c) in real_codes or c == "?" for c in out_), f"174: 置き換えの結果はフォントで描ける字か ? {out_!r}")
     check(O.font_safe("日本語 English 123", real_codes) == "日本語 English 123", "174: 実フォントで日本語・英数字はそのまま")
+
+# ---------------------------------------------------------------------------
+# 175〜186. 日本語入力とクリップボード（仕様 5-12）。偽の部品を app.ime_kit に差し込んで確かめる（本物の SDL・fcitx5・クリップボードには触らない）
+# 部品（偽）：変換中の文字 FakePreedit・日本語/英語の切り替え FakeSwitcher・クリップボード FakeClipboard。使い終わったら p_unfake で元に戻す
+# ---------------------------------------------------------------------------
+class FakePreedit:
+    """偽の変換中の文字の部品。text・cursor を入れると preedit()・preedit_cursor() で返す。set_cursor_rect の呼ばれた値を rects に覚える。"""
+    name = "fake"
+
+    def __init__(self):
+        self.text = ""
+        self.cursor = 0
+        self.rects = []
+
+    def preedit(self):
+        return self.text
+
+    def preedit_cursor(self):
+        return self.cursor
+
+    def set_cursor_rect(self, x, y, w, h):
+        self.rects.append((x, y, w, h))
+
+    def close(self):
+        pass
+
+
+class FakeSwitcher:
+    """偽の切り替えの部品。st を state()・refresh() で返す。toggle() の回数を数え、成功なら あ⇔A を入れ替える。"""
+    name = "fake"
+
+    def __init__(self, st="A", can_toggle=True, ok=True):
+        self.st = st
+        self.can_toggle = can_toggle
+        self.ok = ok
+        self.toggles = 0
+
+    def state(self, now):
+        return self.st
+
+    def refresh(self):
+        return self.st
+
+    def toggle(self):
+        self.toggles += 1
+        if self.ok:
+            self.st = "あ" if self.st == "A" else "A"
+        return self.ok
+
+
+class FakeClipboard:
+    """偽のクリップボード。text を get_text で返し、set_text で入れた文を sets に覚える。get_text の回数は gets。"""
+    name = "fake"
+
+    def __init__(self, text=""):
+        self.text = text
+        self.sets = []
+        self.gets = 0
+
+    def get_text(self):
+        self.gets += 1
+        return self.text
+
+    def set_text(self, text):
+        self.sets.append(text)
+        self.text = text
+        return True
+
+
+FAKED = []  # 差し替えた (ap, 元の部品) の記録。p_unfake_all で全部元に戻す
+
+
+def p_fake(ap, preedit=None, switcher=None, clipboard=None):
+    """ap.ime_kit の部品を偽物に差し替える（元の部品を FAKED に覚える）。p_unfake_all で元に戻る。"""
+    saved = (ap.ime_kit.preedit, ap.ime_kit.switcher, ap.ime_kit.clipboard)
+    FAKED.append((ap, saved))
+    if preedit is not None:
+        ap.ime_kit.preedit = preedit
+    if switcher is not None:
+        ap.ime_kit.switcher = switcher
+    if clipboard is not None:
+        ap.ime_kit.clipboard = clipboard
+    return saved
+
+
+def p_unfake_all():
+    """p_fake で差し替えた部品を、差し替えた逆の順に全部元に戻す。"""
+    while FAKED:
+        ap_, saved = FAKED.pop()
+        ap_.ime_kit.preedit, ap_.ime_kit.switcher, ap_.ime_kit.clipboard = saved
+
+
+def q_frame_t(ap, tick, **kw):
+    """pyxel.frame_count を tick にして p_frame を1回呼ぶ（なぞりの自動スクロールの間引きは frame_count で決まる）。"""
+    saved_fc = pyxel.frame_count
+    pyxel.frame_count = tick
+    try:
+        p_frame(ap, **kw)
+    finally:
+        pyxel.frame_count = saved_fc
+
+
+MB_ = pyxel.MOUSE_BUTTON_LEFT
+import pca_clipwin
+
+
+def q_clip_xy(col, vrow):
+    """クリップボードウインドウの本文の（桁, 画面の行）の左上あたりの画面座標。"""
+    return (O.CLIP_BODY_X + int(col * O.UI_CHAR_W), O.CLIP_BODY_Y + vrow * O.UI_LINE_H + 2)
+
+
+# 175. 変換中の文字（偽の preedit）：ime_composing は preedit が空でないあいだ True（_preedit_seen も True）。Enter・Backspace・Esc が効かない
+ap = p_prompt_app(171)
+fp = FakePreedit()
+p_fake(ap, preedit=fp)
+p_type(ap, "abc")
+p_frame(ap)
+check(ap.ime_composing is False and ap._preedit_seen is False, f"175: 前提：preedit が空のうちは変換中でも _preedit_seen でもない {ap.ime_composing} {ap._preedit_seen}")
+fp.text = "にほ"
+fp.cursor = 2
+p_frame(ap)
+check(ap.ime_composing is True and ap._preedit_seen is True, f"175: preedit に文字を入れても ime_composing・_preedit_seen が True にならない {ap.ime_composing} {ap._preedit_seen}")
+n0 = len(ap.history)
+p_frame(ap, keys=(pyxel.KEY_RETURN,))
+for _ in range(O.IME_ENTER_WAIT + 3):
+    p_frame(ap)
+check(len(ap.history) == n0 and ap.input_buf == "abc" and ap._pending_enter == 0, f"175: 変換中の Enter で送信された／送信待ちになった {ap.history[n0:]} {ap._pending_enter}")
+p_frame(ap, keys=(pyxel.KEY_BACKSPACE,))
+check(ap.input_buf == "abc", f"175: 変換中の Backspace で入力欄が消えた {ap.input_buf!r}")
+p_frame(ap, keys=(pyxel.KEY_ESCAPE,))
+check(ap.history[n0:] == [] and ap.mode == "PROMPT", f"175: 変換中の Esc で中断の行が出た {ap.history[n0:]}")
+p_frame(ap)
+check(ap.ime_composing is True, "175: 変換中の文字が残っているのに変換中でなくなった")
+# 変換中の文字を空にしてから IME_END_GRACE_FRAMES フレームは変換中のまま、その後 False
+fp.text = ""
+for k in range(1, O.IME_END_GRACE_FRAMES + 1):
+    p_frame(ap)
+    check(ap.ime_composing is True, f"175: preedit を空にして {k} フレーム目（IME_END_GRACE_FRAMES={O.IME_END_GRACE_FRAMES} 以内）に変換中でなくなった")
+p_frame(ap)
+check(ap.ime_composing is False, f"175: preedit を空にして {O.IME_END_GRACE_FRAMES + 1} フレーム目も変換中のまま {ap.ime_composing}")
+# 空になった直後の Enter（確定の Enter）は送信にならない。そのあとの Enter は送信になる
+ap = p_prompt_app(171)
+fp = FakePreedit()
+p_fake(ap, preedit=fp)
+p_type(ap, "abc")
+fp.text = "にほ"
+p_frame(ap)
+fp.text = ""
+n0 = len(ap.history)
+p_frame(ap, keys=(pyxel.KEY_RETURN,))
+for _ in range(O.IME_ENTER_WAIT + 3):
+    p_frame(ap)
+check(len(ap.history) == n0 and ap.input_buf == "abc", f"175: preedit が空になった直後の Enter（確定）で送信された {ap.history[n0:]}")
+p_enter(ap)
+check(ap.history[n0:] == ["> abc"] and ap.input_buf == "", f"175: 変換が終わったあとの Enter で送信されない {ap.history[n0:]}")
+# 空になった直後の Backspace・Esc も効かない（確定・取り消しのキーを削除・中断にしない）
+ap = p_prompt_app(171)
+fp = FakePreedit()
+p_fake(ap, preedit=fp)
+p_type(ap, "abc")
+fp.text = "あ"
+p_frame(ap)
+fp.text = ""
+n0 = len(ap.history)
+p_frame(ap, keys=(pyxel.KEY_BACKSPACE,))
+check(ap.input_buf == "abc", f"175: preedit が空になった直後の Backspace で入力欄が消えた {ap.input_buf!r}")
+ap = p_prompt_app(171)
+fp = FakePreedit()
+p_fake(ap, preedit=fp)
+fp.text = "あ"
+p_frame(ap)
+fp.text = ""
+n0 = len(ap.history)
+p_frame(ap, keys=(pyxel.KEY_ESCAPE,))
+check(ap.history[n0:] == [], f"175: preedit が空になった直後の Esc で中断の行が出た {ap.history[n0:]}")
+# _preedit_seen が False の間は今までの推測が効く（英字を押して文字が来ない → 変換中）
+ap = p_prompt_app(172)
+fp = FakePreedit()
+p_fake(ap, preedit=fp)
+p_composing(ap)
+check(ap._preedit_seen is False and ap.ime_composing is True, f"175: preedit が空のままなら、推測で変換中にならない {ap._preedit_seen} {ap.ime_composing}")
+n0 = len(ap.history)
+p_frame(ap, keys=(pyxel.KEY_ESCAPE,))
+check(ap.history[n0:] == [] and ap.ime_composing is False, f"175: 推測の変換中の Esc が今までどおりでない {ap.history[n0:]} {ap.ime_composing}")
+# 一度でも preedit が来たら（_preedit_seen）推測をやめる：英字を押して文字が来なくても変換中にしない
+ap = p_prompt_app(172)
+fp = FakePreedit()
+p_fake(ap, preedit=fp)
+fp.text = "あ"
+p_frame(ap)
+fp.text = ""
+for _ in range(O.IME_END_GRACE_FRAMES + 2):
+    p_frame(ap)
+p_letter(ap)
+for _ in range(O.IME_GRACE_FRAMES + 3):
+    p_frame(ap)
+check(ap._preedit_seen is True and ap.ime_composing is False, f"175: _preedit_seen のあとは英字で文字が来なくても推測で変換中にならない {ap.ime_composing}")
+# WALK では preedit があっても ime_composing は動かない（PROMPT の間だけ）
+ap = h_app(173, 2)
+fp = FakePreedit()
+p_fake(ap, preedit=fp)
+fp.text = "あ"
+p_frame(ap)
+check(ap.mode == "WALK" and ap.ime_composing is False, f"175: WALK の間に ime_composing が True になった {ap.ime_composing}")
+p_unfake_all()
+check(isinstance(ap.ime_kit.preedit, pyxelcube_agents.pca_ime.NullPreedit), f"175: 偽の部品を元（NullPreedit）に戻せていない {ap.ime_kit.preedit}")
+
+p_unfake_all()  # 偽の部品を元に戻す
+# 176. 描画：変換中の文字は入力の文字に続けて下線つきで描かれ、「変換中」の札は出ない
+ap = p_prompt_app(174)
+fp = FakePreedit()
+p_fake(ap, preedit=fp)
+p_type(ap, "ab")
+fp.text = "にほん"
+fp.cursor = 3
+p_frame(ap)
+std176, ui176 = p_texts(ap)
+x0_176 = ap._input_text_x()
+check(any(t[2] == "abにほん" and t[0] == x0_176 for t in ui176), f"176: 入力の文字に続けて変換中の文字が描かれない {[t[2] for t in ui176 if t[1] >= P_IY]}")
+check(not any("変換中" in t[2] for t in std176 + ui176), "176: 変換中の文字があるとき「変換中」の札の文字が描かれた")
+check(p_label_info(ap) is None, "176: 変換中の文字があるとき「変換中」の札（色8）が描かれた")
+ap.draw()
+y_ul = O.INPUT_Y + O.UI_PAD + O.UI_LINE_H - 2
+ul_x0 = x0_176 + 2 * O.UI_CHAR_W
+ul_x1 = ul_x0 + 6 * O.UI_CHAR_W - 1  # 変換中の文字「にほん」（全角3字＝6桁）
+check(all(pyxel.screen.pget(xx, y_ul) == O.TEXT_COLOR for xx in range(ul_x0, ul_x1 + 1)), f"176: 変換中の文字の下に下線が引かれていない {[pyxel.screen.pget(xx, y_ul) for xx in range(ul_x0, ul_x1 + 1)]}")
+check(not all(pyxel.screen.pget(xx, y_ul) == O.TEXT_COLOR for xx in range(x0_176, ul_x0)), "176: 入力済みの文字（ab）の下にも下線が引かれた")
+kx, ky = ap._ime_caret_pos()
+check((kx, ky) == (x0_176 + 8 * O.UI_CHAR_W, O.INPUT_Y + O.UI_PAD) and pyxel.screen.pget(kx, ky + 1) == 10, f"176: 変換中のカーソル（縦線・色10）が変換中の文字の最後の右に引かれない {kx},{ky} {pyxel.screen.pget(kx, ky + 1)}")
+fp.cursor = 1
+p_frame(ap)
+ap.draw()
+kx, ky = ap._ime_caret_pos()
+check(kx == x0_176 + (2 + 2) * O.UI_CHAR_W and pyxel.screen.pget(kx, ky + 1) == 10, f"176: cursor=1 のとき縦線が1字目の右（変換中の文字の先頭＋2桁）にない {kx} {pyxel.screen.pget(kx, ky + 1)}")
+# 変換が終わったら（空にして猶予が過ぎたら）下線は無い
+fp.text = ""
+for _ in range(O.IME_END_GRACE_FRAMES + 2):
+    p_frame(ap)
+ap.draw()
+check(not all(pyxel.screen.pget(xx, y_ul) == O.TEXT_COLOR for xx in range(ul_x0, ul_x1 + 1)), "176: 変換が終わっても下線が残っている")
+# 長い変換中の文字でも入力欄の右の内側を超えない
+ap = p_prompt_app(174)
+fp = FakePreedit()
+p_fake(ap, preedit=fp)
+fp.text = "あ" * 200
+fp.cursor = 200
+p_frame(ap)
+std176, ui176 = p_texts(ap)
+rows176 = [t for t in ui176 if t[1] >= P_IY and t[0] >= ap._input_text_x()]
+check(rows176 and all(r[0] + ap.ui_font.text_width(r[2]) <= O.HISTORY_X + O.HISTORY_W - O.UI_PAD for r in rows176), "176: 長い変換中の文字が枠の右の内側を超えた")
+check(len(rows176) <= ap._input_text_rows(), f"176: 入力欄の行数を超えた {len(rows176)}")
+
+# 177. 候補窓の位置：PROMPT の間、毎フレーム preedit.set_cursor_rect が _ime_caret_pos() の値で呼ばれる。WALK の間は呼ばれない
+ap = p_prompt_app(175)
+fp = FakePreedit()
+p_fake(ap, preedit=fp)
+p_type(ap, "abc")
+fp.text = "にほ"
+fp.cursor = 1
+p_frame(ap)
+cx, cy = ap._ime_caret_pos()
+check(fp.rects and fp.rects[-1] == (cx, cy, O.UI_CHAR_W, O.UI_LINE_H), f"177: PROMPT で set_cursor_rect が _ime_caret_pos()+(UI_CHAR_W, UI_LINE_H) で呼ばれない {fp.rects[-1:]} {(cx, cy)}")
+fp.cursor = 2
+p_frame(ap)
+cx2, cy2 = ap._ime_caret_pos()
+check((cx2, cy2) != (cx, cy) and fp.rects[-1] == (cx2, cy2, O.UI_CHAR_W, O.UI_LINE_H), f"177: カーソルを動かしたあとの位置で呼ばれない {fp.rects[-1:]} {(cx2, cy2)}")
+fp.text = ""
+p_frame(ap)
+cx3, cy3 = ap._ime_caret_pos()
+check(fp.rects[-1] == (cx3, cy3, O.UI_CHAR_W, O.UI_LINE_H), f"177: 変換中の文字が空のときは入力の末尾の位置で呼ばれない {fp.rects[-1:]} {(cx3, cy3)}")
+n_rects = len(fp.rects)
+p_frame(ap, hold_keys=(pyxel.KEY_LCTRL,), keys=(pyxel.KEY_E,))  # WALK に戻る
+check(ap.mode == "WALK", "177: 前提：Ctrl+E で WALK に戻る")
+n_rects = len(fp.rects)
+for _ in range(4):
+    p_frame(ap)
+check(len(fp.rects) == n_rects, f"177: WALK の間に set_cursor_rect が呼ばれた {len(fp.rects) - n_rects} 回")
+ap = h_app(176, 2)
+fp = FakePreedit()
+p_fake(ap, preedit=fp)
+fp.text = "あ"
+for _ in range(4):
+    p_frame(ap)
+check(fp.rects == [], f"177: 最初から WALK のとき set_cursor_rect が呼ばれた {fp.rects}")
+
+p_unfake_all()  # 偽の部品を元に戻す
+# 178. 札のクリック：can_toggle の部品なら toggle を1回呼び、WALK なら PROMPT にする。札の表示は部品の値。Shift＋Ctrl の推測では変わらない
+ap = h_app(177, 2)
+fw = FakeSwitcher("A")
+p_fake(ap, switcher=fw)
+p_frame(ap)
+check(ap.ime_state == "A" and ap.mode == "WALK", f"178: 部品の値（A）が札の表示にならない {ap.ime_state}")
+bx, by, bw, bh = ap._ime_badge_rect()
+p_frame(ap, click=(bx + bw // 2, by + bh // 2))
+check(fw.toggles == 1 and ap.mode == "PROMPT", f"178: 札のクリックで toggle が1回・PROMPT にならない {fw.toggles} {ap.mode}")
+check(ap.ime_state == "あ", f"178: toggle のあと札の表示が部品の値（あ）にならない {ap.ime_state}")
+p_frame(ap)
+check(ap.ime_state == "あ" and fw.toggles == 1, f"178: 次のフレームで札の表示が変わった／toggle が増えた {ap.ime_state} {fw.toggles}")
+p_frame(ap, click=(bx + bw // 2, by + bh // 2))
+check(fw.toggles == 2 and ap.ime_state == "A" and ap.mode == "PROMPT", f"178: PROMPT でも札のクリックで toggle（2回目）にならない {fw.toggles} {ap.ime_state} {ap.mode}")
+# 札の四隅の内側はどこでも効き、外は効かない
+for dx, dy in ((0, 0), (bw - 1, 0), (0, bh - 1), (bw - 1, bh - 1)):
+    t0 = fw.toggles
+    p_frame(ap, click=(bx + dx, by + dy))
+    check(fw.toggles == t0 + 1, f"178: 札の内側 ({dx},{dy}) のクリックで toggle されない")
+t0 = fw.toggles
+p_frame(ap, click=(bx - 1, by + bh // 2))
+p_frame(ap, click=(bx + bw, by + bh // 2))
+check(fw.toggles == t0, "178: 札のすぐ外のクリックで toggle された")
+# 部品の値が変わったら札の表示も変わる。Shift＋Ctrl の推測では変わらない
+fw.st = "あ"
+p_frame(ap)
+check(ap.ime_state == "あ", f"178: 部品の値の変化が札に出ない {ap.ime_state}")
+p_shift_ctrl(ap)
+check(ap.ime_state == "あ", f"178: Shift＋Ctrl の推測で札の表示が変わった {ap.ime_state}")
+fw.st = "?"
+p_letter(ap, text="a")
+check(ap.ime_state == "?", f"178: 部品の値が ? のとき、英字の推測で札が変わった {ap.ime_state}")
+ap.input_buf = ""
+p_composing(ap)
+check(ap.ime_state == "?", f"178: 部品がある（can_toggle）とき、変換中の推測で札が変わった {ap.ime_state}")
+# toggle が失敗したら札の表示は変えない（PROMPT にはなる）
+ap = h_app(177, 2)
+fw = FakeSwitcher("A", ok=False)
+p_fake(ap, switcher=fw)
+p_frame(ap)
+bx, by, bw, bh = ap._ime_badge_rect()
+p_frame(ap, click=(bx + 2, by + 2))
+check(fw.toggles == 1 and ap.ime_state == "A" and ap.mode == "PROMPT", f"178: toggle が失敗のとき {fw.toggles} {ap.ime_state} {ap.mode}")
+# can_toggle=False：toggle は呼ばれず（PROMPT にはなる）、今までの推測が効く
+ap = h_app(178, 2)
+fw = FakeSwitcher("A", can_toggle=False)
+p_fake(ap, switcher=fw)
+bx, by, bw, bh = ap._ime_badge_rect()
+p_frame(ap, click=(bx + 2, by + 2))
+check(fw.toggles == 0 and ap.mode == "PROMPT", f"178: can_toggle=False なのに toggle された／PROMPT にならない {fw.toggles} {ap.mode}")
+check(ap.ime_state == "?", f"178: can_toggle=False のとき部品の値（A）を読んだ {ap.ime_state}")
+p_letter(ap, text="a")
+check(ap.ime_state == "A", f"178: can_toggle=False のとき、英字の推測が効かない {ap.ime_state}")
+ap.input_buf = ""
+p_composing(ap)
+check(ap.ime_state == "あ", f"178: can_toggle=False のとき、変換中の推測（あ）が効かない {ap.ime_state}")
+p_shift_ctrl(ap)
+check(ap.ime_state == "A", f"178: can_toggle=False のとき、Shift＋Ctrl の推測が効かない {ap.ime_state}")
+check(fw.toggles == 0, "178: 推測のあとも toggle が呼ばれていない")
+
+# 179. Ctrl+V：偽のクリップボードの文が入力欄の末尾に整えて入る。変換中は入らない。PASTE_MAX_CHARS で切る
+for ctrl179 in (pyxel.KEY_LCTRL, pyxel.KEY_RCTRL):
+    ap = p_prompt_app(179)
+    fc = FakeClipboard("a\r\nb\tc")
+    p_fake(ap, clipboard=fc)
+    p_type(ap, "x")
+    p_frame(ap, keys=(pyxel.KEY_V,), hold_keys=(ctrl179,))
+    check(ap.input_buf == "xa\nb    c", f"179: Ctrl+V で 'a\\nb    c' が末尾に入らない {ap.input_buf!r}")
+    check(fc.gets == 1 and ap.ime_composing is False, f"179: クリップボードを読んだ回数 {fc.gets}")
+    p_frame(ap)
+    check(ap.input_buf == "xa\nb    c" and fc.gets == 1, "179: Ctrl+V のあと次のフレームでさらに貼り付けた")
+# V だけ（Ctrl なし）では貼り付けない。WALK でも貼り付けない
+ap = p_prompt_app(179)
+fc = FakeClipboard("zzz")
+p_fake(ap, clipboard=fc)
+p_frame(ap, keys=(pyxel.KEY_V,), text="v")
+check(ap.input_buf == "v" and fc.gets == 0, f"179: Ctrl なしの V で貼り付けた {ap.input_buf!r} {fc.gets}")
+ap = h_app(179, 2)
+fc = FakeClipboard("zzz")
+p_fake(ap, clipboard=fc)
+p_frame(ap, keys=(pyxel.KEY_V,), hold_keys=(pyxel.KEY_LCTRL,))
+check(ap.mode == "WALK" and ap.input_buf == "" and fc.gets == 0, f"179: WALK で Ctrl+V が貼り付けた {ap.input_buf!r}")
+# 変換中は入らない
+ap = p_prompt_app(179)
+fp = FakePreedit()
+fc = FakeClipboard("貼り付け")
+p_fake(ap, preedit=fp, clipboard=fc)
+p_type(ap, "x")
+fp.text = "あ"
+p_frame(ap)
+p_frame(ap, keys=(pyxel.KEY_V,), hold_keys=(pyxel.KEY_LCTRL,))
+check(ap.input_buf == "x", f"179: 変換中の Ctrl+V で貼り付けた {ap.input_buf!r}")
+# PASTE_MAX_CHARS で切る（整えたあとの文字数で）
+ap = p_prompt_app(179)
+fc = FakeClipboard("あ" * (O.PASTE_MAX_CHARS + 500))
+p_fake(ap, clipboard=fc)
+p_frame(ap, keys=(pyxel.KEY_V,), hold_keys=(pyxel.KEY_LCTRL,))
+check(ap.input_buf == "あ" * O.PASTE_MAX_CHARS, f"179: PASTE_MAX_CHARS（{O.PASTE_MAX_CHARS}）で切られていない {len(ap.input_buf)}")
+fc2 = FakeClipboard("e" * (O.PASTE_MAX_CHARS - 1))
+p_fake(ap, clipboard=fc2)
+p_frame(ap, keys=(pyxel.KEY_V,), hold_keys=(pyxel.KEY_LCTRL,))
+check(len(ap.input_buf) == O.PASTE_MAX_CHARS + O.PASTE_MAX_CHARS - 1, f"179: 上限以内の2回目の貼り付けが切られた／足されない {len(ap.input_buf)}")
+# 制御文字は捨てる
+ap = p_prompt_app(179)
+p_fake(ap, clipboard=FakeClipboard("a\x00b\x1b​c\r"))
+p_frame(ap, keys=(pyxel.KEY_V,), hold_keys=(pyxel.KEY_LCTRL,))
+check(ap.input_buf == "abc\n", f"179: 貼り付けで制御文字・ゼロ幅空白が残る／\\r が \\n にならない {ap.input_buf!r}")
+
+p_unfake_all()  # 偽の部品を元に戻す
+# 180. 履歴の行のクリック：その発言の全文でクリップボードウインドウが開き、全文が選ばれている。スクロールバーの溝・行の無い所では開かない
+ap = h_app(180, 2)
+ap._add_history("first")
+long180 = "".join(chr(ord("a") + i % 26) for i in range(O.UI_COLS * 2 + 10))
+ap._add_history(long180)
+ap._add_history("last")
+msg180 = ap.history_msg[1]
+rows180 = [i for i, m in enumerate(ap.history_msg) if m == msg180]
+check(len(rows180) == 3 and ap.history_scroll == 0, f"180: 前提：長い発言が3行に折り返される・スクロール 0 {rows180} {ap.history_scroll}")
+for which180, k180 in (("2行目", rows180[1]), ("1行目", rows180[0]), ("3行目", rows180[2])):
+    y180 = O.HISTORY_Y + O.UI_PAD + k180 * O.UI_LINE_H + 2
+    p_frame(ap, click=(O.HISTORY_X + 20, y180))
+    cv = ap._clip
+    check(cv is not None and cv.text == long180, f"180: 長い発言の{which180}のクリックで、その発言の全文で開かない {None if cv is None else cv.text[:20]}")
+    check(cv is not None and cv.selection() == (0, len(long180)) and cv.selected_text() == long180, f"180: {which180}：開いた直後に全文が選ばれていない")
+    ap._close_clip()
+check(ap.mode == "WALK", "180: 履歴のクリックでモードが変わった")
+p_frame(ap, click=(O.HISTORY_X + 20, O.HISTORY_Y + O.UI_PAD + 0 * O.UI_LINE_H + 2))
+check(ap._clip is not None and ap._clip.text == "first", "180: 短い発言（first）のクリックで開かない")
+ap._close_clip()
+p_frame(ap, click=(O.HISTORY_X + 20, O.HISTORY_Y + O.UI_PAD + 7 * O.UI_LINE_H + 2))
+check(ap._clip is None, "180: 履歴の行の無い所のクリックで開いた")
+# スクロールバーの溝のクリックでは開かない（スクロールする）
+ap = h_app(180, 2)
+for i in range(40):
+    ap._add_history(f"row {i:02d}")
+tx180, ty180, tw180, th180 = ap._scroll_track()
+check(len(ap.history) > O.HISTORY_ROWS and ap.history_scroll == ap._max_scroll(), "180: 前提：履歴が長くて一番下にいる")
+p_frame(ap, click=(tx180 + tw180 // 2, ty180 + 2))
+check(ap._clip is None and ap.history_scroll == 0, f"180: スクロールバーの溝のクリックで開いた／スクロールしない {ap._clip is not None} {ap.history_scroll}")
+p_frame(ap, click=(tx180 - 2, O.HISTORY_Y + O.UI_PAD + 2))
+check(ap._clip is not None and ap._clip.text == ap.history[ap.history_scroll], f"180: 溝のすぐ左の文字のクリックで開かない {None if ap._clip is None else ap._clip.text}")
+# 空白だけの発言では開かない
+ap = h_app(180, 2)
+ap._add_history("   ")
+p_frame(ap, click=(O.HISTORY_X + 20, O.HISTORY_Y + O.UI_PAD + 2))
+check(ap._clip is None, "180: 空白だけの発言で開いた")
+# PROMPT のまま履歴をクリックしても開く（モードは PROMPT のまま）
+ap = p_prompt_app(180)
+ap._add_history("hello")
+p_frame(ap, click=(O.HISTORY_X + 20, O.HISTORY_Y + O.UI_PAD + 2))
+check(ap._clip is not None and ap._clip.text == "hello" and ap.mode == "PROMPT", "180: PROMPT で履歴をクリックしても開かない／モードが変わった")
+
+# 181. 履歴の上限 HISTORY_MAX で古い行が捨てられても、history_msg は history と同じ長さ。history_texts に行の無い発言が残らない
+ap = h_app(181, 1)
+for i in range(O.HISTORY_MAX + 50):
+    ap._add_history(f"m{i}")
+check(len(ap.history) == O.HISTORY_MAX == len(ap.history_msg) == len(ap.history_color), f"181: 上限を超えたあとの長さが揃わない {len(ap.history)} {len(ap.history_msg)} {len(ap.history_color)}")
+check(set(ap.history_texts) == set(ap.history_msg), f"181: history_texts に行の無い発言が残る／行のある発言の文が無い {len(ap.history_texts)} {len(set(ap.history_msg))}")
+check(ap.history[0] == "m50" and ap.history_texts[ap.history_msg[0]] == "m50" and ap.history_texts[ap.history_msg[-1]] == f"m{O.HISTORY_MAX + 49}", "181: 古い行を捨てたあとの先頭・末尾の文が違う")
+# 複数行の発言の途中まで捨てても、残る行がある間は全文を持ち続け、全部の行が消えたら捨てる
+ap = h_app(181, 1)
+big181 = "x" * (O.UI_COLS * 3 - 2)  # 3行になる
+ap._add_history(big181)
+mid181 = ap.history_msg[0]
+nrows181 = len(ap.history)
+check(nrows181 == 3, f"181: 前提：3行の発言 {nrows181}")
+for i in range(O.HISTORY_MAX - nrows181):
+    ap._add_history(f"s{i}")
+check(len(ap.history) == O.HISTORY_MAX and mid181 in ap.history_texts, "181: 前提：上限ちょうどで、長い発言がまだ先頭にある")
+for left181 in (2, 1):
+    ap._add_history("add")
+    check(len(ap.history) == O.HISTORY_MAX and ap.history_msg.count(mid181) == left181, f"181: 前提：長い発言の行が {left181} 行残る {ap.history_msg.count(mid181)}")
+    check(ap.history_texts.get(mid181) == big181 and set(ap.history_texts) == set(ap.history_msg), f"181: 長い発言の行が {left181} 行残るのに、全文を捨てた／集合が揃わない")
+ap._add_history("add")
+check(mid181 not in ap.history_texts and set(ap.history_texts) == set(ap.history_msg) and len(ap.history_msg) == len(ap.history), "181: 長い発言の行が全部消えたのに文が残る")
+
+# 182. 会話のダイアログ（メイン・返事ありのページ）の文字のクリックで、返事の全文で開く。許可の依頼がある間は開かない。溝のクリックはスクロール
+ap, fb = pm_ready()
+replies182 = ["返事その1の一行目\n二行目", "返事その2"]
+ap._add_talk_page(O.TalkPage(prompt="問い", notice=False, replies=replies182))
+check(ap.talk_partner == O.MAIN_INDEX and ap._talk_dialog_partner() == O.MAIN_INDEX, "182: 前提：メインと会話中でダイアログが出ている")
+p_frame(ap, click=(O.DLG_X + 30, O.DLG_Y + 30))
+check(ap._clip is not None and ap._clip.text == "\n\n".join(replies182), f"182: ダイアログの文字のクリックで返事の全文で開かない {None if ap._clip is None else ap._clip.text!r}")
+check(ap._clip is not None and ap._clip.selected_text() == "\n\n".join(replies182), "182: 開いた直後に全文が選ばれていない")
+ap._close_clip()
+# 返事が無いページはプロンプトで開く
+ap, fb = pm_ready()
+ap._add_talk_page(O.TalkPage(prompt="問いだけ", notice=False))
+p_frame(ap, click=(O.DLG_X + 30, O.DLG_Y + 30))
+check(ap._clip is not None and ap._clip.text == "問いだけ", f"182: 返事が無いページでプロンプトで開かない {None if ap._clip is None else ap._clip.text!r}")
+# ダイアログの外のクリックでは開かない
+ap, fb = pm_ready()
+ap._add_talk_page(O.TalkPage(prompt="問い", notice=False, replies=["返事"]))
+p_frame(ap, click=(O.DLG_X + 30, O.DLG_Y - 10))
+check(ap._clip is None, "182: ダイアログの外のクリックで開いた")
+# 許可の依頼がある間は開かない
+ap, fb = pm_ready()
+ap._add_talk_page(O.TalkPage(prompt="問い", notice=False, replies=["返事"]))
+s182 = pm_req(ap)
+check(len(ap._perm_pending) == 1, "182: 前提：許可の依頼が来ている")
+p_frame(ap, click=(O.DLG_X + 30, O.DLG_Y + 30))
+check(ap._clip is None, "182: 許可の依頼がある間にダイアログの文字のクリックで開いた")
+p_frame(ap, keys=(pyxel.KEY_N,))
+s182.close()
+# スクロールバーの溝のクリックは今どおりスクロール（開かない）
+ap, fb = pm_ready()
+ap._add_talk_page(O.TalkPage(prompt="問い", notice=False, replies=["\n".join(f"行{i}" for i in range(60))]))
+vis182 = ap._dlg_visible_rows(O.MAIN_INDEX)
+total182 = len(ap._talk_dialog_lines(O.MAIN_INDEX))
+check(total182 > vis182 * 2 and ap._dlg_scroll == 0, f"182: 前提：ダイアログが長い {total182} {vis182}")
+dtx_, dty_, dtw_, dth_ = ap._dlg_track()
+p_frame(ap, click=(dtx_ + dtw_ // 2, dty_ + dth_ - 3))
+check(ap._clip is None and ap._dlg_scroll == vis182, f"182: ダイアログの溝のクリックで開いた／1画面ぶんスクロールしない {ap._clip is not None} {ap._dlg_scroll}")
+
+# 183. 開いている間は、P で PROMPT にならない・WALK のキーが効かない・Esc で閉じて中断の行が出ない（PROMPT でも）・F1 が効かない
+ap, fb = pm_ready()
+ap._add_talk_page(O.TalkPage(prompt="問い", notice=False, replies=["返事"]))
+p_frame(ap, click=(O.DLG_X + 30, O.DLG_Y + 30))
+check(ap._clip is not None and ap.mode == "WALK", "183: 前提：窓が開いている・WALK")
+p_frame(ap, keys=(O.PROMPT_ENTER_KEY,))
+check(ap.mode == "WALK" and ap._clip is not None, f"183: 窓が開いている間に P で PROMPT になった {ap.mode}")
+door183 = ap.door_open
+p_frame(ap, keys=(pyxel.KEY_D,))
+check(ap.door_open == door183, "183: 窓が開いている間に D（ドア）が効いた")
+st183 = (ap.started, ap.ending, list(fb.calls))
+p_frame(ap, keys=(pyxel.KEY_F1,))
+check((ap.started, ap.ending, list(fb.calls)) == st183 and ap._clip is not None, f"183: 窓が開いている間に F1（始業・終業）が効いた {ap.started} {ap.ending} {fb.calls}")
+p_frame(ap, keys=(pyxel.KEY_Q,))
+check(ap.talk_partner == O.MAIN_INDEX, "183: 窓が開いている間に Q で会話が終わった")
+n0 = len(ap.history)
+p_frame(ap, keys=(pyxel.KEY_ESCAPE,))
+check(ap._clip is None and ap.history[n0:] == [] and ("send_escape",) not in fb.calls, f"183: WALK で Esc で閉じない／中断の行が出た {ap._clip is not None} {ap.history[n0:]} {fb.calls}")
+# 閉じたあとは F1 などが効く状態に戻る（ここでは P で PROMPT になる）
+p_frame(ap, keys=(O.PROMPT_ENTER_KEY,))
+check(ap.mode == "PROMPT", "183: 窓を閉じたあと P で PROMPT にならない")
+# PROMPT のとき：入力の文字・Enter・Esc が効かず、Esc で閉じて中断の行が出ない。閉じたあとの Esc は今までどおり
+p_type(ap, "abc")
+p_frame(ap, click=(O.DLG_X + 30, O.DLG_Y + 30))
+check(ap._clip is not None and ap.mode == "PROMPT", f"183: PROMPT のままダイアログのクリックで開かない {ap.mode}")
+p_frame(ap, text="zzz")
+p_frame(ap, keys=(pyxel.KEY_BACKSPACE,))
+n0 = len(ap.history)
+p_frame(ap, keys=(pyxel.KEY_RETURN,))
+for _ in range(O.IME_ENTER_WAIT + 3):
+    p_frame(ap)
+check(ap.input_buf == "abc" and len(ap.history) == n0 and ap._clip is not None, f"183: 窓が開いている間の入力・Backspace・Enter が効いた {ap.input_buf!r} {ap.history[n0:]}")
+p_frame(ap, keys=(pyxel.KEY_ESCAPE,))
+check(ap._clip is None and ap.history[n0:] == [] and ("send_escape",) not in fb.calls and ap.mode == "PROMPT", f"183: PROMPT で Esc で閉じない／中断の行が出た／中断を送った {ap._clip is not None} {ap.history[n0:]} {fb.calls}")
+p_frame(ap, keys=(pyxel.KEY_ESCAPE,))
+check(ap.history[n0:] == ["(Esc: 中断を送る)"] and ("send_escape",) in fb.calls, f"183: 窓を閉じたあとの Esc が今までどおり中断にならない {ap.history[n0:]}")
+# 非 claude の office：WALK の SPACE・D が効かない
+ap = h_app(183, 2)
+ap._open_clip("abc def")
+door183 = ap.door_open
+ni183 = ap.next_index
+p_frame(ap, keys=(pyxel.KEY_D, pyxel.KEY_SPACE, O.PROMPT_ENTER_KEY))
+check(ap.door_open == door183 and ap.next_index == ni183 and ap.mode == "WALK", f"183: 窓が開いている間に D・SPACE・P が効いた {ap.door_open} {ap.next_index} {ap.mode}")
+
+# 184. 窓の操作：なぞって選ぶ・Shift＋クリックで終わりだけ動かす・自動スクロール・ホイール・PageUp/PageDown・Ctrl+A・溝のクリック
+ap = h_app(184, 2)
+text184 = "0123456789\nabcdefghij\nKLMNOPQRST"
+ap._open_clip(text184)
+cv = ap._clip
+check(cv.rows == [(0, 10), (11, 21), (22, 32)], f"184: 前提：3行に分かれる {cv.rows}")
+p_frame(ap, click=q_clip_xy(2, 1), hold_keys=(MB_,))
+check(cv.anchor == 13 and cv.caret == 13 and cv.dragging and not cv.has_selection(), f"184: 押したところで始点・終点になる {cv.anchor} {cv.caret} {cv.dragging}")
+p_frame(ap, mouse=q_clip_xy(6, 2), hold_keys=(MB_,))
+check(cv.anchor == 13 and cv.caret == 28 and cv.dragging, f"184: なぞると終点だけ動く {cv.anchor} {cv.caret}")
+p_frame(ap, mouse=q_clip_xy(6, 2))
+check(not cv.dragging and cv.selected_text() == text184[13:28], f"184: 離すと範囲が決まる {cv.dragging} {cv.selected_text()!r}")
+p_frame(ap, mouse=q_clip_xy(0, 0))
+check(cv.selection() == (13, 28), "184: 離したあとマウスを動かしても範囲が変わった")
+# Shift＋クリック：終わりだけ動く（始点 13 は変わらない）
+p_frame(ap, click=q_clip_xy(4, 0), hold_keys=(pyxel.KEY_LSHIFT,))
+check(cv.anchor == 13 and cv.caret == 4 and cv.selection() == (4, 13), f"184: Shift＋クリックで終点だけ動かない {cv.anchor} {cv.caret}")
+p_frame(ap, click=q_clip_xy(7, 2), hold_keys=(pyxel.KEY_RSHIFT,))
+check(cv.anchor == 13 and cv.caret == 29, f"184: 右 Shift＋クリックで終点だけ動かない {cv.anchor} {cv.caret}")
+# 普通のクリックは始点も終点も動かす
+p_frame(ap, click=q_clip_xy(1, 0))
+check(cv.anchor == 1 and cv.caret == 1 and not cv.has_selection(), f"184: 普通のクリックで選びなおしにならない {cv.anchor} {cv.caret}")
+# Ctrl+A で全部
+p_frame(ap, keys=(pyxel.KEY_A,), hold_keys=(pyxel.KEY_LCTRL,))
+check(cv.selection() == (0, len(text184)), f"184: Ctrl+A で全部選ばれない {cv.selection()}")
+check(ap._clip is cv, "184: Ctrl+A で窓が閉じた")
+# 窓の外（本文の外・題の行）のクリックは範囲を変えない
+p_frame(ap, click=(O.CLIP_X + 30, O.CLIP_Y + 2))
+check(cv.selection() == (0, len(text184)), "184: 題の行のクリックで範囲が変わった")
+# 自動スクロール：下の外までなぞると AUTO_SCROLL_EVERY フレームに1行スクロール
+text184b = "\n".join(f"L{i:02d}" for i in range(40))
+ap._open_clip(text184b)
+cv = ap._clip
+EV184 = pca_clipwin.AUTO_SCROLL_EVERY
+q_frame_t(ap, 1, click=q_clip_xy(0, 0), hold_keys=(MB_,))
+y_below = O.CLIP_BODY_Y + O.CLIP_ROWS * O.UI_LINE_H + 6
+check(cv.dragging and cv.scroll == 0, f"184: 前提：押した・スクロール 0 {cv.dragging} {cv.scroll}")
+steps184 = []
+for tick in range(EV184 * 3):
+    before = cv.scroll
+    q_frame_t(ap, tick, mouse=(O.CLIP_BODY_X + 2, y_below), hold_keys=(MB_,))
+    steps184.append(cv.scroll - before)
+check(sum(steps184) == 3 and [i for i, d in enumerate(steps184) if d] == [0, EV184, 2 * EV184], f"184: 下の外のなぞりで AUTO_SCROLL_EVERY={EV184} フレームに1行スクロールしない {steps184}")
+check(cv.caret == cv.rows[cv.scroll + O.CLIP_ROWS - 1][1], f"184: 下の外では見えている最後の行の行末まで選ばれない {cv.caret}")
+# 上の外
+y_above = O.CLIP_BODY_Y - 6
+sc0 = cv.scroll
+for tick in range(EV184 * 2):
+    q_frame_t(ap, tick, mouse=(O.CLIP_BODY_X + 2, y_above), hold_keys=(MB_,))
+check(cv.scroll == sc0 - 2 and cv.caret == cv.rows[cv.scroll][0], f"184: 上の外のなぞりで戻らない {cv.scroll} {sc0} {cv.caret}")
+q_frame_t(ap, 5, mouse=(O.CLIP_BODY_X + 2, y_above))
+check(not cv.dragging, "184: 離してもなぞりが終わらない")
+sc1 = cv.scroll
+for tick in range(EV184 * 2):
+    q_frame_t(ap, tick, mouse=(O.CLIP_BODY_X + 2, y_below))
+check(cv.scroll == sc1, "184: 離したあとの窓の外のマウスでスクロールした")
+# ホイール（上が正）・PageDown・PageUp
+cv.scroll = 0
+p_frame(ap, wheel=-1)
+check(cv.scroll == pca_clipwin.WHEEL_ROWS, f"184: ホイールを下に回して WHEEL_ROWS 行スクロールしない {cv.scroll}")
+p_frame(ap, wheel=1)
+check(cv.scroll == 0, f"184: ホイールを上に回して戻らない {cv.scroll}")
+p_frame(ap, wheel=2)
+check(cv.scroll == 0, "184: 一番上でホイールを上に回してはみ出した")
+p_frame(ap, keys=(pyxel.KEY_PAGEDOWN,))
+check(cv.scroll == O.CLIP_ROWS, f"184: PageDown で1画面ぶん（CLIP_ROWS）進まない {cv.scroll}")
+p_frame(ap, keys=(pyxel.KEY_PAGEUP,))
+check(cv.scroll == 0, f"184: PageUp で戻らない {cv.scroll}")
+for _ in range(10):
+    p_frame(ap, keys=(pyxel.KEY_PAGEDOWN,))
+check(cv.scroll == cv.max_scroll() and cv.max_scroll() == 40 - O.CLIP_ROWS, f"184: PageDown を続けて最大で止まらない {cv.scroll} {cv.max_scroll()}")
+# スクロールバーの溝のクリックでその位置へ飛ぶ
+cv.scroll = 0
+ctx, cty, ctw, cth = ap._clip_track()
+p_frame(ap, click=(ctx + ctw // 2, cty + cth // 2))
+check(abs(cv.scroll - cv.max_scroll() // 2) <= 1 and ap._clip is cv, f"184: 溝の真ん中のクリックで中ほどへ飛ばない {cv.scroll} {cv.max_scroll()}")
+p_frame(ap, click=(ctx + ctw // 2, cty + cth - 1))
+check(cv.scroll >= cv.max_scroll() - 1, f"184: 溝の一番下のクリックで最後（の1行手前まで）へ飛ばない {cv.scroll} {cv.max_scroll()}")
+
+# 185. 「コピー」ボタンと Ctrl+C：偽のクリップボードに選んだ文が入り、窓が閉じ、履歴に「コピーしました（N 文字）」が色13で出る。範囲が空なら何もしない。「閉じる」で閉じる
+text185 = "hello world\nsecond line"
+for how185 in ("button", "ctrl_c"):
+    ap = h_app(185, 2)
+    fc = FakeClipboard()
+    p_fake(ap, clipboard=fc)
+    ap._open_clip(text185)
+    n0 = len(ap.history)
+    if how185 == "button":
+        cx_, cy_, cw_, ch_ = ap._clip_button_rects()[0]
+        p_frame(ap, click=(cx_ + cw_ // 2, cy_ + ch_ // 2))
+    else:
+        p_frame(ap, keys=(pyxel.KEY_C,), hold_keys=(pyxel.KEY_LCTRL,))
+    check(fc.sets == [text185], f"185: {how185} で全文がクリップボードに入らない {fc.sets}")
+    check(ap._clip is None, f"185: {how185} でコピーしたあと窓が閉じない")
+    want185 = i18n_t("hist_copied", count=len(text185))
+    check(ap.history[n0:] == [want185] and ap.history_color[-1] == 13 and want185 == f"コピーしました（{len(text185)} 文字）", f"185: {how185} の履歴の「コピーしました（N 文字）」が色13で出ない {ap.history[n0:]} {ap.history_color[-1:]}")
+# 一部だけ選んでコピー：なぞって選んだ範囲だけが入り、N はその文字数
+ap = h_app(185, 2)
+fc = FakeClipboard()
+p_fake(ap, clipboard=fc)
+ap._open_clip(text185)
+p_frame(ap, click=q_clip_xy(2, 0), hold_keys=(MB_,))
+p_frame(ap, mouse=q_clip_xy(7, 0), hold_keys=(MB_,))
+p_frame(ap, mouse=q_clip_xy(7, 0))
+sel185 = ap._clip.selected_text()
+check(sel185 == "llo w", f"185: 前提：なぞった範囲 {sel185!r}")
+p_frame(ap, keys=(pyxel.KEY_C,), hold_keys=(pyxel.KEY_RCTRL,))
+check(fc.sets == ["llo w"] and ap._clip is None and ap.history[-1] == "コピーしました（5 文字）", f"185: 一部の範囲のコピー {fc.sets} {ap.history[-1:]}")
+# 範囲が空なら何もしない（窓も閉じない・履歴も増えない・クリップボードも変わらない）
+for how185 in ("button", "ctrl_c"):
+    ap = h_app(185, 2)
+    fc = FakeClipboard("元のまま")
+    p_fake(ap, clipboard=fc)
+    ap._open_clip(text185)
+    p_frame(ap, click=q_clip_xy(3, 0))  # 押しただけ：始点＝終点
+    check(not ap._clip.has_selection(), "185: 前提：範囲が空")
+    n0 = len(ap.history)
+    if how185 == "button":
+        cx_, cy_, cw_, ch_ = ap._clip_button_rects()[0]
+        p_frame(ap, click=(cx_ + cw_ // 2, cy_ + ch_ // 2))
+    else:
+        p_frame(ap, keys=(pyxel.KEY_C,), hold_keys=(pyxel.KEY_LCTRL,))
+    check(fc.sets == [] and fc.text == "元のまま" and ap._clip is not None and len(ap.history) == n0, f"185: 範囲が空の {how185} で何かした {fc.sets} {ap._clip is not None} {ap.history[n0:]}")
+# 「コピー」ボタンの外（ボタンの左隣）では何も起きない
+ap = h_app(185, 2)
+fc = FakeClipboard()
+p_fake(ap, clipboard=fc)
+ap._open_clip(text185)
+cx_, cy_, cw_, ch_ = ap._clip_button_rects()[0]
+p_frame(ap, click=(cx_ - 2, cy_ + ch_ // 2))
+check(fc.sets == [] and ap._clip is not None, "185: コピーのボタンのすぐ外のクリックでコピーした／閉じた")
+# 「閉じる」ボタンで閉じる（クリップボードには入れない）
+ap = h_app(185, 2)
+fc = FakeClipboard()
+p_fake(ap, clipboard=fc)
+ap._open_clip(text185)
+n0 = len(ap.history)
+cl_x, cl_y, cl_w, cl_h = ap._clip_button_rects()[1]
+p_frame(ap, click=(cl_x + cl_w // 2, cl_y + cl_h // 2))
+check(ap._clip is None and fc.sets == [] and len(ap.history) == n0, f"185: 閉じるボタンで閉じない／コピーした {ap._clip is not None} {fc.sets}")
+# 2つのボタンが重ならず、窓の中に収まる
+cr_, xr_ = ap._clip_button_rects()
+check(cr_[0] + cr_[2] <= xr_[0] and xr_[0] + xr_[2] <= O.CLIP_X + O.CLIP_W and cr_[0] >= O.CLIP_X, f"185: ボタンが重なる／窓からはみ出す {cr_} {xr_}")
+# 閉じたあとの窓の上だった所のクリックは普通のクリックに戻る（3D のクリックで歩く）
+ap = h_app(185, 2)
+ap._open_clip(text185)
+p_frame(ap, keys=(pyxel.KEY_ESCAPE,))
+check(ap._clip is None, "185: Esc で閉じない")
+p_unfake_all()
+
+p_unfake_all()  # 偽の部品を元に戻す
+# 186. 開いている間に許可の依頼が来たら、次のフレームで閉じる
+ap, fb = pm_ready()
+ap._open_clip("abc def")
+check(ap._clip is not None, "186: 前提：窓が開いている")
+s186 = pm_req(ap)
+check(len(ap._perm_pending) == 1, "186: 前提：許可の依頼が来ている")
+p_frame(ap)
+check(ap._clip is None, "186: 許可の依頼が来たあとのフレームで窓が閉じない")
+p_frame(ap, keys=(pyxel.KEY_N,))
+s186.close()
+# 依頼を待っている間は、窓を開けようとしても（履歴のクリック）開いたあと次のフレームで閉じる
+ap, fb = pm_ready()
+s186 = pm_req(ap)
+ap._add_history("hello")
+p_frame(ap, click=(O.HISTORY_X + 20, O.HISTORY_Y + O.UI_PAD + 2))
+p_frame(ap)
+check(ap._clip is None, "186: 依頼を待つ間に開いた窓が次のフレームで閉じない")
+p_frame(ap, keys=(pyxel.KEY_N,))
+s186.close()
+
 
 pyxel.btnp = _orig_btnp
 if fail:

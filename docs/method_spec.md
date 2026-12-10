@@ -1,6 +1,6 @@
 # pyxelcube_agents.py メソッド別の仕様書（版 0.90）
 
-`pyxelcube_agents.py`（5589 行）の定数・クラス・関数・メソッドを、行番号つきで説明する。クラスごとに概要と主な属性、メソッドごとに概要・引数・戻り値・主な変数を書く。行番号は版 0.90 のもの（日本語・英語の切り替え〔i18n〕を入れる前の行番号が多い。i18n で変わった所と、その節は「言語の切り替え（i18n）」の章に書いた）。コードを読んで確かめたことだけを書き、読み取れないことはそう書いた。
+`pyxelcube_agents.py`（5589 行）の定数・クラス・関数・メソッドを、行番号つきで説明する。クラスごとに概要と主な属性、メソッドごとに概要・引数・戻り値・主な変数を書く。行番号は版 0.90 のもの（日本語・英語の切り替え〔i18n〕を入れる前の行番号が多い。i18n で変わった所と、その節は「言語の切り替え（i18n）」の章に書いた）。コードを読んで確かめたことだけを書き、読み取れないことはそう書いた。2026-12-10 の日本語入力とクリップボードで変わった所は「日本語入力とクリップボード（2026-12-10）」の章に書いた（`pca_ime.py`・`pca_clipwin.py` もそこ）。
 
 - 数：クラス 16、関数とメソッド 277（名前の種類 264）、定数 334
 - 起動のしかたは [../README.md](../README.md)、全体の仕様は [../../pyxelcube_agents_spec.md](../../pyxelcube_agents_spec.md)
@@ -31,7 +31,7 @@
   - 人間（ユーザーの分身。office だけ）（194〜220 行）
   - office の画面の配分（222〜244 行。3D の範囲と、下の履歴・入力欄。proto は 256×192 のまま）
   - モード（246〜250 行。office だけ）
-  - 日本語入力（fcitx5＋mozc）の「変換中」の推測（251〜261 行）
+  - 日本語入力（fcitx5＋mozc）の「変換中」の推測（251〜261 行）（2026-12-10 に変更。『日本語入力とクリップボード（2026-12-10）』の章）
   - キャラの設定（263〜268 行）
   - office（本番に近い配置）の寸法（270〜280 行）
   - office の窓際の机と席（282〜285 行）
@@ -109,6 +109,11 @@
   - `hook_settings_json`・`claude_command`
   - `pca_perm_hook.py` の `DENY_MESSAGES`・`hook_lang`・`decision_output`
   - 英語の画面が前提の所
+- 日本語入力とクリップボード（2026-12-10）
+  - 増えた import・増えた定数と消えた定数・`App` の増えた属性
+  - 増えたメソッド（`_update_ime_backend`・`_ime_badge_rect`・`_input_layout`・`_ime_caret_pos`・`_talk_clip_text`・`_open_clip`・`_close_clip`・`_update_clip`・`_clip_copy`・`_clip_button_rects`・`_clip_track`・`_draw_clip`）
+  - 消えたメソッド（`_composing_label_pos`）と、中身が変わったメソッド
+  - 別のファイル（`pca_ime.py`・`pca_clipwin.py`・`pca_i18n.py` の増えたキー）
 - スプラッシュ（`pca_splash.py`）
 
 ---
@@ -155,7 +160,7 @@ docstring に書かれている使い方：
 | 名前 | 値 | 用途 |
 |---|---|---|
 | `APP_NAME` | `"pyxelcube_agents"` | 窓の題・起動時の表示に使うアプリ名 |
-| `APP_VERSION` | `"0.90"` | 版の文字列（窓の題・起動時の表示） |
+| `APP_VERSION` | `"0.90"` | 版の文字列（窓の題・起動時の表示）。1.0 で "1.0" に変更（2026-12-11） |
 
 ### 画面サイズ（43〜45 行）
 | 名前 | 値 | 用途 |
@@ -387,7 +392,7 @@ docstring に書かれている使い方：
 | `INPUT_Y` | `HISTORY_Y + HISTORY_H + 4`（= 442） | 入力欄の上端 |
 | `INPUT_H` | `INPUT_ROWS * UI_LINE_H + UI_PAD * 2`（= 54） | 入力欄の高さ |
 | `UI_COLS` | `(HISTORY_W - UI_PAD*2 - SCROLLBAR_W - 2) // UI_CHAR_W`（= 102） | 1 行の桁数（全角は 2 桁） |
-| `COMPOSING_LABEL_RIGHT` | `620` | 「変換中」の札の右端の x（スクロールバーの溝 x 624〜629 より左） |
+| `COMPOSING_LABEL_RIGHT` | `620` | 「変換中」の札の右端の x（スクロールバーの溝 x 624〜629 より左）（2026-12-10 に削除。『日本語入力とクリップボード（2026-12-10）』の章） |
 
 ### モード（246〜250 行。office だけ）
 | 名前 | 値 | 用途 |
@@ -397,6 +402,8 @@ docstring に書かれている使い方：
 | `PROMPT_ENTER_KEY` | `pyxel.KEY_P` | WALK → PROMPT に切り替えるキー（PROMPT → WALK は Ctrl+E、`_prompt_exit_pressed`） |
 
 ### 日本語入力（fcitx5＋mozc）の「変換中」の推測（251〜261 行）
+（2026-12-10 に変更。本物の変換中の文字が届く環境では推測をやめた。定数 `IME_END_GRACE_FRAMES`・`PASTE_MAX_CHARS` が増えた。『日本語入力とクリップボード（2026-12-10）』の章）
+
 コードのコメントによると、実機で分かった事実は次のとおり：日本語入力がオンのとき英字キーを押しても `pyxel.input_text` は来ない／変換中の Enter・Backspace・Esc は Pyxel にも届く／確定の Enter は次のフレームに確定した文字が届く／オフのとき英字は押したフレームに届く。
 | 名前 | 値 | 用途 |
 |---|---|---|
@@ -1739,7 +1746,7 @@ docstring に書かれている使い方：
 | `layout` | `Layout` | 配置（`LAYOUTS[layout]`）。`has_props` が真で office の機能が有効 |
 | `mode` | `str` | 操作のモード。起動時は `MODE_WALK`、入力欄に打つときは `MODE_PROMPT` |
 | `input_buf` | `str` | PROMPT の入力中の文字 |
-| `ime_composing` | `bool` | 日本語の変換中と推測しているか |
+| `ime_composing` | `bool` | 日本語の変換中と推測しているか（2026-12-10 に変更。本物の変換中の文字が届く環境では、届いた文字で決める。『日本語入力とクリップボード（2026-12-10）』の章） |
 | `_ime_wait_text` | `int` | 英字キーのあと、文字を待っている残りフレーム数 |
 | `_pending_enter` | `int` | Enter のあと、確定の文字を待っている残りフレーム数（0 なら送信待ちなし） |
 | `ime_state` | `str` | 日本語入力の状態の札。"?"（不明）・"あ"（オン）・"A"（オフ） |
@@ -1861,6 +1868,7 @@ docstring に書かれている使い方：
 | `_usage_reset_week` | `str | None` | 週間の「Resets」の行（表示には使わない） |
 
 #### `__init__(self, fps: int, seed: int | None, layout: str = "proto", agents: int = 3, config_path: str | None = None, time_scale: float = DEFAULT_TIME_SCALE, claude: bool = False, workdir: str | None = None, session: str = "pyxelcube_agents", bridge_factory: Callable[[str, str], Bridge] | None = None) -> None`（2511 行）
+（2026-12-10 に変更。『日本語入力とクリップボード（2026-12-10）』の章）
 概要：`fps` を 1〜60 に収めて `pyxel.init` し、シーンと各種の状態を作る。`pyxel.run` は呼ばない。office（`has_props`）では大きい画面で、Esc で閉じない（`quit_key=KEY_NONE`）。`claude` が True なら本物の Claude Code とつなぐ準備をする。
 - 引数：
   - `fps`（`int`）：毎秒のフレーム数（1〜60 に収める）
@@ -1889,6 +1897,7 @@ docstring に書かれている使い方：
 - 主な変数：`self.cam_dir`（`_view_dir` で更新）／`eye`（カメラの目の位置）／`self.camera.transform`・`self.camera.far`
 
 #### `update(self) -> None`（2711 行）
+（2026-12-10 に変更。『日本語入力とクリップボード（2026-12-10）』の章）
 概要：毎フレームの処理。キーとマウスを処理し、全員の行動とシーンを 1 フレーム進める。ダイアログ・メニュー・コマンドの窓（SLASH）が開いているフレームは、ほかの入力を処理しない。WALK のときだけ 3D の操作（スペース・ドア D・会話終了 Q・利用制限の手動キー）を受け付ける。左クリックは開いているものに応じて振り分け、ホイールは「コマンドの窓の中・会話のダイアログ・履歴・3D のズーム」のうち、マウスの下にあるものを動かす。その後、ドア・利用制限・視点・うろつき・道探し・`--claude` の更新・各キャラと人間の更新・押し出し・引っかかりの判定・行き先のグループ・カメラ・シーンの更新・fps の記録を順に行う。
 - 引数：なし（self 以外）
 - 戻り値：なし
@@ -1916,6 +1925,7 @@ docstring に書かれている使い方：
 - 戻り値：`bool`。押されたら True
 
 #### `_update_mode_keys(self) -> None`（2828 行）
+（2026-12-10 に変更。『日本語入力とクリップボード（2026-12-10）』の章）
 概要：office のモード切り替えと、PROMPT の文字入力を 1 フレーム分処理する。WALK で P キーを押すと PROMPT になり（そのフレームの入力文字は足さない）、PROMPT で Ctrl+E を押すと WALK に戻る。Ctrl+J は改行（送信しない）、Enter は少し待ってから送信（確定の文字が来たら取り消す）、Backspace は 1 文字消す（連打つき）、Esc は変換中なら変換の取り消し、そうでなければ Claude Code に中断を送る（許可待ち・利用制限の読み取り中は送らない）。日本語入力の変換中かどうかと、Shift＋Ctrl による日本語入力の切り替え（`ime_state`）は、英字の届き方から推測する。
 - 引数：なし（self 以外）
 - 戻り値：なし
@@ -1928,6 +1938,7 @@ docstring に書かれている使い方：
 - 主な変数：`text`（送る文）／`self.input_buf`（送ったら空にする）
 
 #### `_reset_ime(self) -> None`（2942 行）
+（2026-12-10 に変更。『日本語入力とクリップボード（2026-12-10）』の章）
 概要：日本語の変換中の推測と送信待ちを、全部 False／0 に戻す。PROMPT から WALK に戻るときに使う。
 - 引数：なし（self 以外）
 - 戻り値：なし
@@ -1954,6 +1965,7 @@ docstring に書かれている使い方：
 - 戻り値：`str`。失敗の理由。bridge が None・理由が無いときは `""`
 
 #### `_add_block(self, first: str, text: str, rest: str = "  ", color: int = TEXT_COLOR) -> None`（3052 行）
+（2026-12-10 に変更。『日本語入力とクリップボード（2026-12-10）』の章）
 概要：`text` を改行で分け、1 行目に `first`、2 行目以降に `rest` を付け、`UI_COLS` 桁で折り返して履歴に足す。
 - 引数：
   - `first`（`str`）：1 行目の頭に付ける文字
@@ -2445,6 +2457,7 @@ docstring に書かれている使い方：
 - 主な変数：`self._dlg_scroll` ダイアログの先頭の行の番号
 
 #### `_click_talk_dialog(self, partner: int, sx: int, sy: int) -> None`（4104 行）
+（2026-12-10 に変更。『日本語入力とクリップボード（2026-12-10）』の章）
 概要：ダイアログの上のクリック。つまみを押したら引きずり開始、溝を押したら 1 画面ぶん動かす。行数が見える数以下なら何もしない。
 - 引数：
   - `partner`（`int`）：相手の番号
@@ -2852,6 +2865,7 @@ docstring に書かれている使い方：
 - 戻り値：`(x, y, 幅, 高さ)`
 
 #### `_on_left_click(self, sx: int, sy: int) -> None`（5356 行）
+（2026-12-10 に変更。『日本語入力とクリップボード（2026-12-10）』の章）
 概要：左クリックの振り分け。proto は `handle_click` へ。office は、始業・終業ボタンとダイアログ（`_claude_click`）→会話のダイアログ上→入力欄（モードを PROMPT に）→履歴の枠（スクロールバーの溝なら押した位置へ飛ぶ）→それ以外は `handle_click`（歩く・話しかける）の順に、最初に当たったものだけを処理する。
 - 引数：
   - `sx`（`int`）：クリックの画面 x
@@ -2860,12 +2874,14 @@ docstring に書かれている使い方：
 - 主な変数：`self.mode` モード（PROMPT・WALK）／`self.history_scroll` 履歴の先頭の行
 
 #### `_add_history(self, text: str) -> None`（5380 行）
+（2026-12-10 に変更。『日本語入力とクリップボード（2026-12-10）』の章）
 概要：履歴の末尾に text を `UI_COLS` 桁で折り返して足す。
 - 引数：
   - `text`（`str`）：足す文
 - 戻り値：なし
 
 #### `_append_history_rows(self, rows: list[str], color: int = TEXT_COLOR) -> None`（5384 行）
+（2026-12-10 に変更。『日本語入力とクリップボード（2026-12-10）』の章）
 概要：履歴の末尾に行を足す。上限（`HISTORY_MAX`）を超えたら古い行から捨て、一番下まで見せる。
 - 引数：
   - `rows`（`list[str]`）：足す行
@@ -2874,12 +2890,14 @@ docstring に書かれている使い方：
 - 主な変数：`self.history`（行）／`self.history_color`（行ごとの色。history と同じ長さを保つ）／`self.history_scroll`
 
 #### `_draw_ui(self) -> None`（5394 行）
+（2026-12-10 に変更。『日本語入力とクリップボード（2026-12-10）』の章）
 概要：office の下の部分（履歴・スクロールバー・入力欄）を描く。入力欄は PROMPT のとき黄色の枠と点滅するカーソル。左上に日本語入力の札（あ・A）、変換中なら右上に「変換中」の札（文は `t("ime_converting")`。日本語のとき「変換中」、英語のとき Converting。左上の「あ」「A」は日本語入力の状態の印なので言語で変えない。札の幅の計算も同じ文で行う）。--claude のときは入力欄の一番下の行に「現在のモデル・effort」（灰色）を出す。
 - 引数：なし
 - 戻り値：なし
 - 主な変数：`prompting` 入力中か（`_prompting()`）／`self.input_buf` 入力中の文字／`self.ime_state`（札の文字）／`self.ime_composing` 変換中か
 
 #### `_composing_label_pos(self, box_w: int) -> tuple[int, int]`（5444 行）
+（2026-12-10 に削除。「変換中」の札を描かなくなった。『日本語入力とクリップボード（2026-12-10）』の章）
 概要：「変換中」の札の左上の位置。右端は x=`COMPOSING_LABEL_RIGHT`（620）、上端は履歴の枠の下の線のすぐ下。
 - 引数：
   - `box_w`（`int`）：札の幅
@@ -2891,6 +2909,7 @@ docstring に書かれている使い方：
 - 戻り値：`int`
 
 #### `_input_cols(self) -> int`（5459 行）
+（2026-12-10 に変更。右端が入力欄の枠の内側の余白までになった。『日本語入力とクリップボード（2026-12-10）』の章）
 概要：入力欄の 1 行の桁数。日本語入力の札のぶん、また「変換中」の札の左側までの分だけ文字の領域が狭い。
 - 引数：なし
 - 戻り値：`int`
@@ -2907,6 +2926,7 @@ docstring に書かれている使い方：
 - 戻り値：`list[str]`
 
 #### `draw(self) -> None`（5477 行）
+（2026-12-10 に変更。『日本語入力とクリップボード（2026-12-10）』の章）
 概要：3D（`self.scene.draw`）を描いたあと、2D の文字を重ねる。左上に実測 FPS、人数（6 人まで名前と状態、超えたら人数だけ）、会話中は相手の名前。office では上の真ん中に MODE の札と操作の案内、左下に操作の案内、--claude なら `_draw_claude`、最後に `_draw_ui`。MODE の札はメニューが開いていれば MENU、コマンドの窓が開いていれば SLASH、そうでなければ今のモード。
 - 引数：なし
 - 戻り値：なし
@@ -2989,7 +3009,7 @@ docstring に書かれている使い方：
 
 - `CLAUDE_DIALOG_OPTIONS` は `(モード, 文のキー)` の組。描く所で `t(キー)` を通し、クリックの判定はモードを使う。
 - `PERM_RULE_SCOPE` は保存先の名前 → 文のキー。引く所（`_suggestion_rows`）で `t()` を通す。辞書に無い保存先は、そのまま出す。
-- 日本語の入力の状態の印「あ」（`self.ime_state == "あ"`・`{"あ": 8, "A": 3}`・`font.text_width("あ")`）は言語で変えない。「変換中」の札だけ `t("ime_converting")`。
+- 日本語の入力の状態の印「あ」（`self.ime_state == "あ"`・`{"あ": 8, "A": 3}`・`font.text_width("あ")`）は言語で変えない。「変換中」の札だけ `t("ime_converting")`（2026-12-10 に変更・削除。札を描かなくなり、`ime_converting` は使われなくなった。『日本語入力とクリップボード（2026-12-10）』の章）。
 - 文書の中の文の例（日本語の画面の文）は、日本語のときの例である。
 
 ### `hook_settings_json(hook_path: Path) -> str`（`pyxelcube_agents.py` 51 行）
@@ -3026,6 +3046,213 @@ hook は `python3 -I` で動くので、同じフォルダの `pca_i18n` を imp
 | コマンドの窓（`_read_slash`） | 画面の `Esc to` の案内（`_slash_seen_panel`） |
 | `STATE_RE` | 状態の行の `Opus 5.5 with medium effort` など（`with … effort`） |
 | `SET_MODEL_RE`・`SET_EFFORT_RE` | 会話記録の `Set model to`・`Kept model as`・`Set effort level to` |
+
+---
+
+## 日本語入力とクリップボード（2026-12-10）
+
+コミット a5a2933 で、日本語入力の部品（`pca_ime.py`）とクリップボードウインドウ（`pca_clipwin.py`）を足した（仕様は `../../pyxelcube_agents_spec.md` の 5-12）。この章は、そこで足したり変わったりしたものを書く。行番号は `pyxelcube_agents.py` が a5a2933 の時点（6168 行）のもの。ほかの章の行番号は、これを入れる前のものが多い。
+
+変わったことの要点：
+- 以前は、日本語入力の「変換中」を、英字キーの届き方から **推測** していた。今は、SDL のイベントから **本物の変換中の文字** を受け取れる環境では、推測をやめて、届いた文字で決める。入力欄には変換中の文字が下線つきで出て、候補窓の位置も入力欄のカーソルの近くに寄る。「変換中」の札は無くなった。
+- 入力欄の左上の「あ」「A」の札が、クリックで日本語入力と英語を切り替えるボタンになった（`fcitx5-remote` を使う）。
+- Ctrl+V で貼り付け。履歴の行・会話のダイアログをクリックすると、クリップボードウインドウが開き、範囲を選んでコピーできる。
+- 環境変数 `PCA_IME=off` で、部品を何も使わない形（変換中は推測・クリップボードはツールの中だけ）に戻せる（`pca_ime.create_ime_kit`、`pca_ime.py` 501〜503 行）。
+
+### 増えた import（`pyxelcube_agents.py` 42〜43 行）
+
+| 取り込むもの | 用途 |
+|---|---|
+| `pca_ime`（モジュールごと） | `setup_env`・`create_ime_kit`・`ImeKit`・`sanitize_paste` を `pca_ime.…` の形で使う |
+| `pca_clipwin` の `ClipView` | クリップボードウインドウの中身の計算（`App._open_clip` で作る） |
+
+### 増えた定数・消えた定数
+
+増えたもの：
+
+| 名前 | 値（行） | 用途 |
+|---|---|---|
+| `IME_END_GRACE_FRAMES` | `2`（294 行） | 本物の変換中の文字が空になったあと、変換中とみなし続けるフレーム数（確定の Enter・取り消しの Esc を、送信・中断にしないため） |
+| `PASTE_MAX_CHARS` | `20000`（295 行） | 1 回の貼り付けで入れる文字数の上限 |
+| `CLIP_X`・`CLIP_Y` | `20`・`8`（480〜481 行） | クリップボードウインドウの左上（3D の範囲の上にかぶせる） |
+| `CLIP_W`・`CLIP_H` | `600`・`280`（482〜483 行） | 窓の幅・高さ |
+| `CLIP_BODY_X` | `CLIP_X + UI_PAD` ＝ 26（484 行） | 本文の左端 |
+| `CLIP_BODY_Y` | `CLIP_Y + UI_PAD + UI_LINE_H + 2` ＝ 30（485 行） | 本文の上端（題の行の下） |
+| `CLIP_COLS` | `(CLIP_W - UI_PAD * 2 - SCROLLBAR_W - 4) // UI_CHAR_W` ＝ 96（486 行） | 本文の 1 行の桁数（半角 1・全角 2） |
+| `CLIP_ROWS` | `(CLIP_H - UI_PAD * 2 - UI_LINE_H * 2 - 6) // UI_LINE_H` ＝ 16（487 行） | 本文が見える行数（題とボタンの行を除く） |
+| `CLIP_BTN_Y` | `CLIP_Y + CLIP_H - UI_PAD - UI_LINE_H` ＝ 268（488 行） | ボタンの行の y |
+| `CLIP_BG_COLOR` | `1`（489 行） | 窓の背景の色 |
+| `CLIP_SEL_COLOR` | `5`（490 行） | 選んだ範囲の背景の色 |
+
+消えたもの：
+
+| 名前 | 以前の値 | 用途（以前） |
+|---|---|---|
+| `COMPOSING_LABEL_RIGHT` | `620` | 「変換中」の札の右端の x。札を描かなくなったので消えた |
+
+### `App` の増えた属性（`__init__` で作る。2734〜2755 行）
+
+| 属性 | 型（行） | 用途 |
+|---|---|---|
+| `ime_kit` | `pca_ime.ImeKit`（2734） | 変換中の文字（`preedit`）・日本語/英語の切り替え（`switcher`）・クリップボード（`clipboard`）の 3 つの部品。`pca_ime.create_ime_kit(pyxel.width, pyxel.height)` で作る |
+| `_preedit_seen` | `bool`（2746） | 本物の変換中の文字が一度でも届いたか。届いたら推測をやめる |
+| `_ime_end_grace` | `int`（2747） | 変換中の文字が空になってから、変換中とみなし続ける残りフレーム数 |
+| `history_msg` | `list[int]`（2752） | 履歴の行ごとの発言の番号（`history` と同じ長さ） |
+| `history_texts` | `dict[int, str]`（2753） | 発言の番号 → 元の文（クリップボードウインドウで全文を出すため） |
+| `_history_next_msg` | `int`（2754） | 次の発言の番号 |
+| `_clip` | `ClipView \| None`（2755） | 開いているクリップボードウインドウ。無ければ None |
+
+### 増えたメソッド（`App`）
+
+#### `_update_ime_backend(self) -> None`（3170 行）
+概要：日本語入力の部品から、変換中の文字と状態の札を読む（毎フレーム。`_update_mode_keys` の最初で呼ぶ）。変換中の文字が空でなければ `_preedit_seen` を True にし、`_ime_end_grace` を `IME_END_GRACE_FRAMES + 1` にする（空になったフレームで先に 1 減るので、1 足して `IME_END_GRACE_FRAMES` フレームぶん守る）。空なら `_ime_end_grace` を 1 減らす（0 より大きいとき）。切り替えの部品が使えるとき（`switcher.can_toggle`）は、札（`ime_state`）を `switcher.state(time.monotonic())` で更新する。
+- 引数：なし（self 以外）
+- 戻り値：なし
+- 主な変数：`self._preedit_seen`・`self._ime_end_grace`・`self.ime_state`
+
+#### `_ime_badge_rect(self) -> tuple[int, int, int, int]`（5957 行）
+概要：日本語入力の札（あ／A）の長方形。入力欄の枠の左上の内側。描く（`_draw_ui`）のと、クリックの判定（`_on_left_click`）で同じものを使う。
+- 引数：なし（self 以外）
+- 戻り値：`(x, y, 幅, 高さ)`。x は `HISTORY_X + 4`、y は `INPUT_Y + 4`、高さは `UI_LINE_H`、幅は「あ」の文字幅に 4 を足したもの（フォントが無いときは `UI_CHAR_W * 2 + 4`）
+- 主な変数：`font`（`self.ui_font`）／`badge_w`
+
+#### `_input_layout(self, buf: str, pre: str) -> list[list[tuple[str, bool]]]`（5963 行）
+概要：入力欄に見せる行を作る。入力の文字 `buf` のあとに変換中の文字 `pre` を続け、改行と桁数（`_input_cols`）で折り返し、最後の `_input_text_rows` 行だけを返す。折り返しの決まりは `_wrap_text` と同じで、字の幅は `_char_cols(font_safe(字, ui_codes))`。改行の字は行に入れない。
+- 引数：
+  - `buf`（`str`）：入力中の文字（`input_buf`）
+  - `pre`（`str`）：変換中の文字
+- 戻り値：各行が `(字, 変換中の字か)` の並びの、行のリスト
+- 主な変数：`chars`（`buf` と `pre` を `(字, 変換中か)` にしてつないだもの）／`rows`／`width`（今の行の幅の合計）／`cols`
+
+#### `_ime_caret_pos(self) -> tuple[int, int]`（5986 行）
+概要：変換中の字のカーソル位置の (x, y)。変換中の字の `preedit_cursor()` 番目の字の左端（字の数と同じなら最後の字の右端）。変換中の字が無いときは、最後の行の最後の字の右端（行が空なら行の左端）。見えていない行にカーソルがあるときは、最後の行の最後の字の右端を返す。`update`（候補窓の位置を伝える）と `_draw_ui`（縦線を引く）が使う。
+- 引数：なし（self 以外）
+- 戻り値：`(x, y)`
+- 主な変数：`pre`（変換中の文字）／`layout`（`_input_layout` の結果）／`cur`（カーソルの番号。0〜`len(pre)` に収める）／`vis_pre`（見えている変換中の字の数）／`base`（見えている変換中の字の先頭の番号）／`end`（最後の字の右端）
+
+#### `_talk_clip_text(self, partner: int) -> str`（4429 行）
+概要：会話のダイアログからクリップボードウインドウに出す文。メイン（`MAIN_INDEX`）は、今のページの返事の全文（返事が複数なら空行ではさんでつなぐ）。返事が無ければそのページのプロンプト。ページが無ければ空文字。サブは最後の行（`_last_line`）。
+- 引数：`partner`（`int`）：会話の相手の番号
+- 戻り値：`str`
+- 主な変数：`self._pages`・`page.replies`・`page.prompt`／`self._last_line`
+
+#### `_open_clip(self, text: str) -> None`（4440 行）
+概要：クリップボードウインドウを開く（全文が選ばれた状態）。空白だけの文では開かない。`ClipView(text, CLIP_COLS, CLIP_ROWS, 字の幅の関数)` を作って `self._clip` に入れる。
+- 引数：`text`（`str`）：窓に出す文
+- 戻り値：なし
+
+#### `_close_clip(self) -> None`（4446 行）
+概要：クリップボードウインドウを閉じる（`self._clip` を None に戻す）。
+- 引数：なし（self 以外）
+- 戻り値：なし
+
+#### `_update_clip(self) -> None`（4450 行）
+概要：クリップボードウインドウの 1 フレーム。左クリックは「コピー」「閉じる」のボタン、スクロールバーの溝（押した位置へ飛ぶ）、本文（`ClipView.press`。Shift を押していれば終点だけ動かす）に振り分ける。押したままのときは `drag`、離したら `release`。ホイールは `wheel`。キーは Esc で閉じる、Ctrl+C でコピー、Ctrl+A で全部を選ぶ、PageUp・PageDown で 1 画面ぶん動かす。
+- 引数：なし（self 以外）
+- 戻り値：なし
+- 主な変数：`clip`（`self._clip`）／`vrow`（本文の画面の行番号。窓の外なら負か範囲を超える）／`col`（本文の行の左端からの桁）／`copy_rect`・`close_rect`（`_clip_button_rects`）／`shift`／`ctrl`
+
+#### `_clip_copy(self) -> None`（4497 行）
+概要：選んだ範囲をクリップボード（`ime_kit.clipboard.set_text`）に入れて窓を閉じる。範囲が空なら何もしない（窓も閉じない）。入れられたときは、履歴に灰色（色 13）で「コピーしました（N 文字）」を足す（`t("hist_copied", count=…)`）。入れられなかったときは、知らせずに窓だけ閉じる。
+- 引数：なし（self 以外）
+- 戻り値：なし
+- 主な変数：`clip`／`text`（選んだ範囲の文字列）／`msg`
+
+#### `_clip_button_rects(self) -> list[tuple[int, int, int, int]]`（4508 行）
+概要：「コピー」と「閉じる」のボタンの長方形。窓の右下に、右から「閉じる」、その左に 8 ドットあけて「コピー」。幅は文字の幅に左右 4 ドットずつの余白を足したもの。
+- 引数：なし（self 以外）
+- 戻り値：`[コピー, 閉じる]`。各要素は `(x, y, 幅, 高さ)`（y は `CLIP_BTN_Y`、高さは `UI_LINE_H`）
+- 主な変数：`close_w`・`close_x`・`copy_w`・`copy_x`／内側の関数 `button_width(label)`（ボタンの幅を返す）
+
+#### `_clip_track(self) -> tuple[int, int, int, int]`（4526 行）
+概要：クリップボードウインドウのスクロールバーの溝。窓の右の端の内側。
+- 引数：なし（self 以外）
+- 戻り値：`(x, y, 幅, 高さ)`。x は `CLIP_X + CLIP_W - UI_PAD - SCROLLBAR_W`、y は `CLIP_BODY_Y`、高さは `CLIP_ROWS * UI_LINE_H`
+
+#### `_draw_clip(self) -> None`（4530 行）
+概要：クリップボードウインドウを描く（3D の上に重ねる）。背景と枠、題（`t("clip_title")`）、選んだ範囲の背景（先に塗る）、本文、スクロールバー（行数が見える行数より多いときだけ。溝は色 0、つまみは `TEXT_COLOR`）、ボタン（範囲が空のときの「コピー」は灰色〔色 13〕）。
+- 引数：なし（self 以外）
+- 戻り値：なし
+- 主な変数：`clip`／`font`／`total`・`thumb_h`・`thumb_y`（つまみの計算）／`copy_color`
+
+### 消えたメソッド
+
+- `_composing_label_pos(self, box_w: int) -> tuple[int, int]`：「変換中」の札の左上の位置。札を描かなくなったので消えた（以前は 5444 行）。
+
+### 中身が変わったメソッド（`App`）
+
+| メソッド（行） | 何が変わったか |
+|---|---|
+| `__init__`（2688） | `pyxel.init` の前に `pca_ime.setup_env()`（長い変換中の文字が切れないようにする。2720 行）。`pyxel.mouse(True)` のあとに `self.ime_kit` を作る（2734 行）。属性を 7 つ足した（上の表） |
+| `update`（2904） | クリップボードウインドウが開いているフレームを扱う（2912〜2920 行。2923・2955 行にも）。許可の依頼（`_perm_pending`）が来ていれば窓を閉じて依頼を優先し、そうでなければ `_update_clip`。開いていたフレームは `dialog_open` と同じに扱い、ほかの入力（モードのキー・3D の操作・`_update_claude_keys`）を止める（動きは止めない）。左クリックの振り分けでは、窓が開いていれば何もしない（`_update_clip` で処理済み）。PROMPT のときは、毎フレーム `_ime_caret_pos` で候補窓の位置を決めて `ime_kit.preedit.set_cursor_rect` で伝える |
+| `draw`（6037） | 最後に、窓が開いていれば `_draw_clip` を呼んで一番上に重ねる（6087〜6089 行） |
+| `_update_mode_keys`（3041） | 最初に `_update_ime_backend` を呼ぶ。Shift＋Ctrl による札の切り替えの推測・英字が届いたときの札の更新・変換中とみなしたときの札の更新・Esc での札の更新は、切り替えの部品が使えないとき（`not switcher.can_toggle`）だけ行う。本物の変換中の文字が届く環境（`_preedit_seen`）では、`_ime_wait_text` を 0 にして、`ime_composing` を「変換中の文字が空でない、または `_ime_end_grace` が残っている」で決める。Ctrl+V（変換中でないとき）で、`pca_ime.sanitize_paste(クリップボードの文字)` の先頭 `PASTE_MAX_CHARS` 文字を `input_buf` の末尾に足す |
+| `_reset_ime`（3180） | `_ime_end_grace` も 0 に戻す（`_preedit_seen` は戻さない） |
+| `_click_talk_dialog`（4409） | 溝の外のクリックは、`_open_clip(_talk_clip_text(partner))` でクリップボードウインドウを開いて終わる（許可の依頼の間は開かない）。溝の中は以前と同じ（つまみ・溝の操作） |
+| `_on_left_click`（5825） | 会話のダイアログの次に、日本語入力の札（`_ime_badge_rect`）の判定を足した。札のクリックは PROMPT に入り、切り替えの部品が使えれば `toggle()` のあと `refresh()` で札を更新する。履歴の枠のクリックは、溝以外なら、その行の発言まるごと（`history_texts[history_msg[行]]`）をクリップボードウインドウで開く |
+| `_add_history`（5861） | `_append_history_rows` に、もとの文を `text=` で渡す |
+| `_append_history_rows`（5865） | 引数に `text: str \| None = None` が増えた。発言の番号（`_history_next_msg`）を振り、`history_texts` にもとの文（無ければ `rows` を改行でつないだ文）を覚え、`history_msg` に行ごとの番号を足す。上限を超えて行を捨てるときは `history_msg` も同じだけ捨て、行が残っていない発言の文は `history_texts` から捨てる |
+| `_add_block`（3295） | `_append_history_rows` に、もとの文（`text`）を `text=` で渡す |
+| `_draw_ui`（5892） | 札の位置を `_ime_badge_rect` から取る。入力欄の文字は、PROMPT で本物の変換中の文字があるときは、`_input_layout` の行を描き、変換中の字に下線を引き、カーソルが見えている行にあれば縦線（色 10）を引く。無いときは以前と同じ（点滅するカーソルつき）。右上の「変換中」の札は描かなくなった |
+| `_input_cols`（6017） | 右端が「変換中」の札の左側までではなく、入力欄の枠の内側の余白まで（`HISTORY_X + HISTORY_W - UI_PAD`）になった |
+
+### 別のファイル
+
+#### `pca_ime.py`（530 行）
+日本語入力まわりの部品。変換中の文字・日本語と英語の切り替え・クリップボードを、差し替えられる形（バックエンド）で持つ。使えないときは、何もしない部品か、アプリの中だけで覚える部品に落ちる。標準ライブラリだけを使う（`pyxel` は関数の中でだけ import するので、import しただけでは pyxel も SDL も読まない）。
+
+- 定数（27〜31 行）：`SDL_INIT_VIDEO`（`0x20`。SDL の映像の初期化のフラグ）・`SDL_TEXTEDITING`（`0x302`。変換中の文字のイベント）・`SDL_TEXTEDITING_EXT`（`0x305`。長い文字列に対応した形）・`STATE_POLL_SEC`（`1.0`。日本語/英語の状態を聞き直す間隔〔秒〕）・`REMOTE_TIMEOUT_SEC`（`0.5`。`fcitx5-remote` の応答を待つ上限〔秒〕）。
+- 約束（`Protocol`。バックエンドが守る形）：
+  - `PreeditSource`（37 行）：`name`・`preedit()`（変換中の文字。無ければ空文字）・`preedit_cursor()`（変換中の文字の中のカーソルの字数）・`set_cursor_rect(x, y, w, h)`（Pyxel の画面座標で候補窓の位置を伝える）・`close()`
+  - `ImeSwitcher`（59 行）：`name`・`can_toggle`・`state(now)`（"あ"・"A"・"?"。一定間隔で聞き直す）・`refresh()`（今すぐ聞き直す）・`toggle()`（切り替える。成功したら True）
+  - `Clipboard`（78 行）：`name`・`get_text()`・`set_text(text) -> bool`
+- SDL の構造体（`ctypes.Structure`。95〜132 行）：`_TextEditing`（従来の変換中の文字のイベント。文字は 32 バイトの固定長）・`_TextEditingExt`（長い文字列の形。文字はポインタ）・`_Rect`（`SDL_Rect`）・`_EventFilter`（イベントの見張りの関数の型）。
+- `setup_env() -> None`（138 行）：`pyxel.init` の前に呼ぶ。環境変数 `SDL_IME_SUPPORT_EXTENDED_TEXT` を、まだ決まっていなければ `"1"` にする。
+- `_pyxel_dir() -> str | None`（143 行）：pyxel のフォルダ。import できなければ None。
+- `sdl_candidates() -> list[str]`（152 行）：SDL2 の候補の名前を、試す順に返す（Windows・macOS・それ以外で分ける。pyxel の `libs` フォルダにあればそのパスも）。
+- `load_sdl(candidates=None, loader=ctypes.CDLL) -> Any | None`（184 行）：SDL2 を読み込む。Pyxel と同じ SDL（映像が初期化済み。`SDL_WasInit(SDL_INIT_VIDEO) != 0`）なら返し、だめなら None。
+- クラス `SdlPreedit`（209 行）：SDL のイベントを見張って、変換中の文字とカーソル位置を取る。
+  - `__init__(sdl, screen_w, screen_h)`（212 行）：関数の型を設定し、`SDL_AddEventWatch` で見張りを始める。コールバックは `self._cb` に持って、ガベージコレクションで消えないようにする。
+  - `_watch(userdata, event) -> int`（235 行）：イベントの見張り役。変換中の文字のイベント（`SDL_TEXTEDITING`・`SDL_TEXTEDITING_EXT`）だけ取り込み、例外は外へ出さない。いつも 1 を返す。
+  - `preedit()`（256 行）・`preedit_cursor()`（260 行）：取り込んだ文字とカーソル位置を返す。
+  - `set_cursor_rect(x, y, w, h)`（264 行）：Pyxel の画面座標を、窓の上の座標（拡大率と中央そろえの余白を考える）に直して `SDL_SetTextInputRect` で伝える。前と同じ位置なら伝えない。
+  - `close()`（290 行）：見張りをやめる。例外は無視する。
+- クラス `NullPreedit`（298 行）：変換中の文字を扱えないときの部品。`preedit()` は常に空文字、`preedit_cursor()` は常に 0、あとは何もしない。
+- クラス `Fcitx5RemoteSwitcher`（321 行）：`fcitx5-remote` コマンドで日本語/英語の状態を見る・切り替える。`can_toggle` は True。
+  - `__init__(exe="fcitx5-remote", run=subprocess.run)`（324 行）：コマンドの名前と実行の関数を受け取る（テストで偽物を入れるための口）。
+  - `_call(*args) -> Any | None`（337 行）：コマンドを呼ぶ。起動できない・時間切れ（`REMOTE_TIMEOUT_SEC`）なら None。
+  - `refresh() -> str`（350 行）：`fcitx5-remote -n` の出力を見て、`keyboard-` で始まれば "A"、それ以外の文字があれば "あ"、出力が空・失敗なら "?"。
+  - `state(now) -> str`（365 行）：前に聞いてから `STATE_POLL_SEC` 秒以上たっていれば `refresh` し、状態を返す。
+  - `toggle() -> bool`（372 行）：`fcitx5-remote -t` を呼ぶ。成功したら `refresh` して True。
+  - `available(exe="fcitx5-remote") -> bool`（381 行。`classmethod`）：コマンドが入っていれば True（`shutil.which`）。
+- クラス `NullSwitcher`（386 行）：切り替えを扱えないときの部品。`can_toggle` は False、`state`・`refresh` は常に "?"、`toggle` は常に False。
+- クラス `SdlClipboard`（408 行）：SDL のクリップボード。`get_text()`（420 行。無ければ空文字。SDL の返したメモリは `SDL_free` で解放する）・`set_text(text) -> bool`（430 行。成功で True）。
+- クラス `MemoryClipboard`（435 行）：アプリの中だけで文字を覚えるクリップボード（OS のものとは共有しない）。`get_text()`（444 行）・`set_text(text)`（448 行。常に True）。
+- クラス `ImeKit`（458 行。`@dataclass`）：3 つの部品の入れ物。属性は `preedit`・`switcher`・`clipboard`。
+- 候補の一覧（468〜476 行）：`PREEDIT_BACKENDS`・`SWITCHER_BACKENDS`・`CLIPBOARD_BACKENDS`。各要素は「sdl（None のこともある）・画面の幅・高さ」を受け取り、部品か None を返す関数。今は変換中が `SdlPreedit`（sdl があるとき）、切り替えが `Fcitx5RemoteSwitcher`（コマンドがあるとき）、クリップボードが `SdlClipboard`（sdl があるとき）。
+- `_pick(backends, sdl, screen_w, screen_h) -> Any | None`（479 行）：一覧を先頭から試し、最初に作れた部品を返す。例外は無視して次へ。どれも作れなければ None。
+- `create_ime_kit(screen_w, screen_h, sdl_loader=load_sdl) -> ImeKit`（496 行）：3 つの部品をまとめて作る。環境変数 `PCA_IME` が `"off"` なら、`NullPreedit`・`NullSwitcher`・`MemoryClipboard` を返す。そうでなければ SDL を読み込み（失敗は None 扱い）、作れなかった部品は同じ「何もしない／アプリの中だけ」の部品で埋める。
+- `sanitize_paste(text: str) -> str`（523 行）：貼り付ける文字を整える。改行（`\r\n`・`\r`）は `\n` に、タブは空白 4 つにし、制御文字と書式の文字（Unicode のカテゴリ `Cc`・`Cf`。`\n` は残す）を捨てる。
+
+#### `pca_clipwin.py`（186 行）
+クリップボードウインドウの中身の計算だけを受け持つ部品。`pyxel` を import しない（描くのは `App._draw_clip`）。用語：`pos` は元の文の中の文字の番号（0〜`len(text)`）、桁は半角 1・全角 2 の幅の単位（字の幅は呼び出し側が `width(ch)` で渡す）、範囲は `anchor` と `caret` の 2 つの `pos`（min〜max。max は含まない）。
+
+- 定数（16〜18 行）：`AUTO_SCROLL_EVERY`（`3`。なぞりながら窓の外にいるとき、何回に 1 回スクロールするか）・`WHEEL_ROWS`（`3`。ホイール 1 目盛りで動く行数）・`FAR_COL`（`10**9`。下の外をなぞったとき、行末まで選ぶための大きな桁）。
+- `layout(text, cols, width) -> list[tuple[int, int]]`（21 行）：文を桁数 `cols` で折り返し、各行の `(start, end)` を返す。`\n` は行に含めず、その字の番号で行を閉じる。行の幅が `cols` を超えるなら、その字の前で行を閉じる（行に 1 字以上あるとき）。最後の行は必ず入れる（末尾が `\n` なら空の行が入る）。
+- クラス `ClipView`（52 行）：窓の状態（折り返し・スクロール・選択）と位置の計算。
+  - `__init__(text, cols, rows_visible, width)`（55 行）：全文を選んだ状態で作る。属性は `text`・`cols`・`rows_visible`・`rows`（`layout` の結果）・`scroll`（一番上に見える行の番号）・`anchor`・`caret`・`dragging`。
+  - `selection()`（67 行）：選んだ範囲の `(min, max)`。`selected_text()`（71 行）：その文字列。`has_selection()`（76 行）：1 字以上選ばれているか。`select_all()`（81 行）：全文を選ぶ。
+  - `max_scroll()`（86 行）・`scroll_by(n)`（90 行。0〜最大に収める）・`wheel(direction)`（94 行。`pyxel.mouse_wheel` と同じ向きで、上が正）。
+  - `visible_rows()`（98 行）：見えている行の `(画面の行番号, start, end)`。`row_text(row_index)`（104 行）：その行の文字列。`col_of(row_index, pos)`（109 行）：行の先頭から `pos` までの桁。
+  - `hit(vrow, col) -> int`（115 行）：画面の行番号と行の左端からの桁から `pos` を求める（字の幅の半分を過ぎたら次の字の位置）。
+  - `press(vrow, col, shift)`（132 行）：マウスを押した。Shift なら終点だけ動かし、そうでなければ始点も終点もそこにする。`dragging` を True にする。
+  - `drag(vrow, col, tick)`（142 行）：なぞっている最中に終点を動かす。窓の外なら `tick`（フレーム数）が `AUTO_SCROLL_EVERY` の倍数のときだけ 1 行スクロールし、上の外は行頭、下の外は行末まで選ぶ。
+  - `release()`（161 行）：なぞり中の状態を終える。
+  - `highlight_spans()`（165 行）：見えている各行で、選んだ範囲と重なる部分を `(画面の行番号, 左の桁, 右の桁)` で返す。範囲が行の改行をまたぐときは、右の桁に 1 を足して改行も選ばれていることを見せる。
+
+#### `pca_i18n.py`（271 行）
+- 増えたキー（187 行の `ime_converting` の次、188〜195 行）：`clip_title`（ja「コピーする範囲を選んでください（なぞる・Shift+クリック・Ctrl+A で全部）」／en「Select the text to copy (drag, Shift+click, Ctrl+A for all)」）・`clip_copy`（「コピー (Ctrl+C)」／「Copy (Ctrl+C)」）・`clip_close`（「閉じる (Esc)」／「Close (Esc)」）・`hist_copied`（「コピーしました（{count} 文字）」／「Copied ({count} chars)」。`{count}` に文字数を差し込む）。
+- 使われなくなったキー：`ime_converting`（ja「変換中」／en「Converting」）。「変換中」の札を描かなくなったので、`pyxelcube_agents.py` からは引かれない（表には残っている。`pca_i18n.py` 187 行）。
 
 ---
 
