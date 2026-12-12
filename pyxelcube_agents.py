@@ -491,6 +491,7 @@ CLIP_SEL_COLOR = 5  # 選んだ範囲の背景
 
 # 今のモデルと effort（--claude のとき。画面の文字から読む・/model と /effort の結果から覚える）
 STATE_READ_SEC = 15.0  # 始業したあと、画面から今のモデルを読む時間（秒）。見つかったら読むのをやめる
+LOGIN_EXPIRES_RE = re.compile(r"login expires in ([^·]+?)\s*(?:·|$)", re.IGNORECASE)  # 起動画面の「Your login expires in 1 day · run /login to renew」。英語の画面が前提
 STATE_READ_EVERY_SEC = 0.5  # 画面を読む間隔（秒）
 # Claude Code の画面（会話記録）が英語で出ることを前提にしている。Claude Code の language 設定で変わるのは返事の言語だけ（2.1.330 で確認）。画面が翻訳される版が出たら、ここを直す
 STATE_RE = re.compile(r"(Opus|Sonnet|Fable|Haiku) (\d+(?:\.\d+)?)(?: with (\w+) effort)?")  # 画面の表示行（例 Opus 5.5 with medium effort）
@@ -885,6 +886,14 @@ def load_rate_settings(config_path: Path) -> tuple[str, float]:
     if sec is not None and sec > 0.0:
         reload_sec = sec
     return (json_path, reload_sec)
+
+
+def _has_esc_hint(lines: list[str]) -> bool:
+    """画面の行に、パネルを閉じる案内（「Esc to cancel」「esc to close」など）があるか。
+
+    Claude Code の版によって大文字・小文字が変わる（v2.1.341 で「esc to close」になった）ため、区別しない。
+    """
+    return any("esc to" in line.lower() for line in lines)
 
 
 def _parse_usage(lines: list[str]) -> tuple[float | None, float | None, str | None, str | None]:
@@ -3249,6 +3258,7 @@ class App:
         self._cur_model: str = "?"
         self._cur_effort: str = "?"
         self._state_left: float = 0.0  # 画面から今のモデルを読む残りの時間（秒）。0 なら読まない
+        self._login_warned: bool = False  # この始業で、ログイン期限の注意を履歴に出したか
         self._state_next: float = 0.0  # 次に画面を読むまでの時間（秒）
         # 選ぶメニュー（"model" か "effort"。None なら閉じている）と、選んでいる行の番号
         self._menu: str | None = None
@@ -3356,6 +3366,7 @@ class App:
             main.label = "main"
             self._session_check_left = SESSION_CHECK_SEC
             self._state_left = STATE_READ_SEC  # 今のモデルを画面から読み始める
+            self._login_warned = False  # ログイン期限の注意は始業ごとに1回まで
             self._state_next = 0.0
             self._usage_start_armed = True  # モデルの読み取りが終わったら、利用制限を1回読む
             self._idle_main = 0.0
@@ -3650,7 +3661,7 @@ class App:
                 text = self._slash_capture()
                 lines = [] if text is None else [line.rstrip() for line in text.splitlines()]
                 # 英語の画面が前提（上の USAGE_PCT_RE の説明を参照）
-                self._usage_panel_seen = any("Esc to" in line for line in lines)
+                self._usage_panel_seen = _has_esc_hint(lines)
                 five, week, reset_5h, reset_week = _parse_usage(lines)
                 if five is not None and week is not None:
                     self.five_hour = _clamp(five, 0.0, 100.0)
@@ -3676,7 +3687,7 @@ class App:
             text = self._slash_capture()
             if text is not None:
                 # 英語の画面が前提（上の USAGE_PCT_RE の説明を参照）
-                self._usage_panel_seen = any("Esc to" in line for line in text.splitlines())
+                self._usage_panel_seen = _has_esc_hint(text.splitlines())
                 if not self._usage_panel_seen:
                     self._usage_finish()
                     return
@@ -4009,7 +4020,7 @@ class App:
             return
         lines = [line.rstrip() for line in text.splitlines()]
         # 英語の画面が前提（上の USAGE_PCT_RE の説明を参照）
-        if any("Esc to" in line for line in lines):
+        if _has_esc_hint(lines):
             self._slash_seen_panel = True
             self._slash_gone_since = None
         elif self._slash_seen_panel:
@@ -4147,11 +4158,23 @@ class App:
         if effort is not None:
             self._cur_effort = effort.group(1)
 
+    def _check_login_expiry(self, text: str) -> None:
+        """起動画面に「login expires in …」があれば、始業1回につき1回だけ履歴に注意を出す。"""
+        if self._login_warned:
+            return
+        for line in text.split("\n"):
+            found = LOGIN_EXPIRES_RE.search(line)
+            if found is not None:
+                self._add_history(t("hist_login_expiring", when=found.group(1).strip()))
+                self._login_warned = True
+                return
+
     def _read_state_screen(self) -> bool:
         """tmux の画面から今のモデルと effort を読む。見つかったら True。画面が読めない・見つからないなら False。"""
         text = self._slash_capture()  # tmux の画面を読む共通の口（コマンドの窓と同じ）
         if text is None:
             return False
+        self._check_login_expiry(text)  # 同じ画面からログイン期限の注意も探す
         for line in text.split("\n"):
             found = STATE_RE.search(line)
             if found is not None:

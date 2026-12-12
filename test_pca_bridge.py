@@ -1186,6 +1186,7 @@ cases = [
     ("どちらも無い", "> ここに入力\n? for shortcuts\n", False),
     ("空の画面", "", False),
     ("同じ行に両方", "Do you want to proceed? Esc to cancel", True),
+    ("案内が小文字（v2.1.341 の形）", "Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n esc to cancel · tab to amend\n", True),
     ("離れた行に両方", "Do you want to a\n" + "x\n" * 50 + "Esc to cancel\n", True),
     ("小文字（do you want to）", "do you want to proceed?\nesc to cancel\n", False),
     ("大文字小文字が混ざる", "DO YOU WANT TO\nESC TO CANCEL\n", False),

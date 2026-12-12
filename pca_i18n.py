@@ -141,6 +141,10 @@ MESSAGES: dict[str, dict[str, str]] = {
         "ja": "(注意：許可の受け取りが使えません。許可は tmux に出て、送信も止まりません)",
         "en": "(Note: permission requests cannot be received here. They will appear in tmux, and sending will not pause)",
     },
+    "hist_login_expiring": {
+        "ja": "(注意：Claude のログインの期限が近づいています（{when}）。tmux で /login してください)",
+        "en": "(Note: your Claude login expires soon ({when}). Run /login in tmux)",
+    },
     "hist_perm_timeout": {
         "ja": "(許可の答えが時間切れ。tmux で答えてください：{summary})",
         "en": "(Permission answer timed out. Answer in tmux: {summary})",

@@ -701,12 +701,13 @@ class Bridge:
         return self.tmux.send_literal(text)
 
     def permission_screen_open(self) -> bool:
-        """tmux の画面に許可の画面（"Do you want to" と "Esc to cancel" の両方）が出ているか。調べられなければ False。"""
+        """tmux の画面に許可の画面（"Do you want to" と "Esc to cancel" の両方。後者は大文字小文字を区別しない）が出ているか。調べられなければ False。"""
         text = self.tmux.capture()
         if text is None:
             return False
         # Claude Code の画面（会話記録）が英語で出ることを前提にしている。Claude Code の language 設定で変わるのは返事の言語だけ（2.1.330 で確認）。画面が翻訳される版が出たら、ここを直す
-        return "Do you want to" in text and "Esc to cancel" in text
+        # 閉じる案内は版によって大文字・小文字が変わる（v2.1.341 で /usage の案内が「esc to close」になった）ため、区別しない
+        return "Do you want to" in text and "esc to cancel" in text.lower()
 
     def poll(self) -> list[Event]:
         """見張りのたまったイベントを返す。見張りが無ければ空。"""

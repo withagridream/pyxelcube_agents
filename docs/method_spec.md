@@ -66,7 +66,8 @@
   - `push_out_of_circle(x: float, z: float, r: float, cx: float, cz: float, cr: float) -> tuple[float, float]`（783 行）
   - `_as_finite_float(value: object) -> float | None`（802 行）
   - `load_rate_settings(config_path: Path) -> tuple[str, float]`（813 行）
-  - `_parse_usage(lines: list[str]) -> tuple[float | None, float | None, str | None, str | None]`（834 行）
+  - `_has_esc_hint(lines: list[str]) -> bool`（891 行）
+  - `_parse_usage(lines: list[str]) -> tuple[float | None, float | None, str | None, str | None]`（899 行）
   - `_read_used_percentage(data: object, key: str) -> float`（860 行）
   - `separate(ax: float, az: float, bx: float, bz: float, r: float, a_fixed: bool, b_fixed: bool) -> tuple[float, float, float, float]`（873 行）
   - `_view_dir(yaw: float, pitch: float) -> Vec3`（912 行）
@@ -495,7 +496,7 @@ docstring に書かれている使い方：
 | `USAGE_CLOSE_SEC` | `2.0` | 画面が閉じるまで待つ時間（秒）。残れば Escape をもう一度送る |
 | `USAGE_TIMEOUT_SEC` | `5.0` | 値が取れるまでの上限（秒） |
 | `USAGE_AFTER_TURN_SEC` | `1.0` | メインの返事の終わりから読むまでの時間（秒） |
-| `USAGE_PCT_RE` | `re.compile(r"(\d+(?:\.\d+)?)% used")` | 画面の「NN% used」を取り出す正規表現（文字の型を表す式）。**英語の画面が前提**（`/usage` の画面の英語の文字を読む。見出しの `Current session`・`Current week`、案内の `Esc to` も同じ） |
+| `USAGE_PCT_RE` | `re.compile(r"(\d+(?:\.\d+)?)% used")` | 画面の「NN% used」を取り出す正規表現（文字の型を表す式）。**英語の画面が前提**（`/usage` の画面の英語の文字を読む。見出しの `Current session`・`Current week`、案内の `Esc to` も同じ。案内は大文字小文字を区別しない＝`_has_esc_hint`） |
 
 ### office の小物：書棚・観葉植物・丸テーブル・コーヒーメーカー（338〜369 行）
 | 名前 | 値 | 用途 |
@@ -599,6 +600,7 @@ docstring に書かれている使い方：
 |---|---|---|
 | `STATE_READ_SEC` | `15.0` | 始業したあと、画面から今のモデルを読む時間（秒）。見つかったら読むのをやめる |
 | `STATE_READ_EVERY_SEC` | `0.5` | 画面を読む間隔（秒） |
+| `LOGIN_EXPIRES_RE` | `re.compile(r"login expires in ([^·]+?)\s*(?:·|$)", re.IGNORECASE)`（494 行） | 起動画面の「Your login expires in 1 day · run /login to renew」から、期限（`1 day` など。グループ 1）を取る正規表現。大文字小文字を区別しない。**英語の画面が前提** |
 | `STATE_RE` | `re.compile(r"(Opus|Sonnet|Fable|Haiku) (\d+(?:\.\d+)?)(?: with (\w+) effort)?")` | 画面の表示行（例 Opus 5.5 with medium effort）からモデル名・版・effort を取る正規表現。**英語の画面が前提**（`with ... effort` が英語の画面の文） |
 | `SET_MODEL_RE` | `re.compile(r"(?:Set model to|Kept model as) `([^`]+)`")` | 会話記録の `/model` の結果から名前を取る正規表現。**英語の画面（会話記録）が前提** |
 | `SET_EFFORT_RE` | `re.compile(r"Set effort level to (\w+)")` | 会話記録の `/effort` の結果から値を取る正規表現。**英語の画面（会話記録）が前提** |
@@ -780,7 +782,14 @@ docstring に書かれている使い方：
   - `json_path`・`reload_sec` … 結果（最初は既定値）
   - `section` … TOML の `rate_limits` 節（辞書でなければ既定値を返す）
 
-### `_parse_usage(lines: list[str]) -> tuple[float | None, float | None, str | None, str | None]`（834 行）
+### `_has_esc_hint(lines: list[str]) -> bool`（891 行）
+概要：画面の行に、パネルを閉じる案内（「Esc to cancel」「esc to close」など）があるかを返す。大文字小文字を区別しない（Claude Code v2.1.341 で「esc to close」の小文字になったため。以前は大文字の「Esc to」だけを探していて、小文字の画面を見逃し、開いたままの `/usage` がプロンプトを飲み込んだ）。`_usage_step`・`_usage_panel_open`・`_read_slash` が使う。
+- 引数：
+  - `lines`（`list[str]`）：画面の行
+- 戻り値：`bool`。どれかの行に `esc to`（大文字小文字は問わない）があれば True
+- 主な変数：なし
+
+### `_parse_usage(lines: list[str]) -> tuple[float | None, float | None, str | None, str | None]`（899 行）
 概要：`/usage` の画面の行から、5 時間と週間の使った割合（%）と、その次の「Resets」の行を取る。見出し（`Current session`・`Current week`）の次の行から探し、次の見出し（`Current ` を含む行）の前までに限る。見つからないものは None。割合は `USAGE_PCT_RE`（「NN% used」）で取り、割合が見つかったあとの最初の「Resets」を含む行を前後の空白を除いて返す。
 - 引数：
   - `lines`（`list[str]`）：画面の行
@@ -1838,7 +1847,7 @@ docstring に書かれている使い方：
 | `_dlg_drag` | `bool` | 会話のダイアログのつまみを押したまま動かしているか |
 | `_slash_open` | `bool` | コマンドの窓（SLASH）が開いているか |
 | `_slash_cmd` | `str` | 送った文（前後の空白を除いたもの） |
-| `_slash_seen_panel` | `bool` | パネル（「Esc to」の案内）を見たか |
+| `_slash_seen_panel` | `bool` | パネル（「Esc to」の案内。大文字小文字は区別しない）を見たか |
 | `_slash_started` | `float` | 窓に入った時刻（`_perm_clock` の値） |
 | `_slash_lines` | `list[str]` | 画面の行（末尾の空白は消してある） |
 | `_slash_scroll` | `int` | 一番上に出ている行（折り返し後）の番号 |
@@ -1850,6 +1859,7 @@ docstring に書かれている使い方：
 | `_cur_model` | `str` | 今のモデル（画面の文字と /model の結果から覚える。分からなければ "?"） |
 | `_cur_effort` | `str` | 今の effort（同上） |
 | `_state_left` | `float` | 画面から今のモデルを読む残りの時間（秒）。0 なら読まない |
+| `_login_warned` | `bool` | この始業で、ログイン期限の注意を履歴に出したか（始業のたびに False に戻す） |
 | `_state_next` | `float` | 次に画面を読むまでの時間（秒） |
 | `_menu` | `str | None` | 選ぶメニュー（"model" か "effort"。None なら閉じている） |
 | `_menu_sel` | `int` | メニューで選んでいる行の番号 |
@@ -1859,7 +1869,7 @@ docstring に書かれている使い方：
 | `_usage_poll_left` | `float` | 次に画面を読むまでの時間（秒） |
 | `_usage_close_elapsed` | `float` | 閉じるのを待っている時間（秒） |
 | `_usage_closes` | `int` | 閉じるために Escape を送った回数 |
-| `_usage_panel_seen` | `bool` | 最後に読んだ画面に「Esc to」があったか |
+| `_usage_panel_seen` | `bool` | 最後に読んだ画面に「Esc to」（大文字小文字は問わない）があったか |
 | `_usage_note_shown` | `bool` | 今の読み取りで「読んでいます」の行を出したか |
 | `_usage_start_armed` | `bool` | 始業してモデルの読み取りが終わったら 1 回だけ読む予定があるか |
 | `_usage_after_turn_left` | `float` | 返事の終わりから読むまでの残り時間（秒）。0 なら予定なし |
@@ -2078,7 +2088,7 @@ docstring に書かれている使い方：
 - 主な変数：`self._usage_busy`（True）／`self._usage_phase`（"read"）／`self._usage_poll_left`（`USAGE_POLL_SEC`）／`self._usage_elapsed`・`_usage_close_elapsed`・`_usage_closes`・`_usage_panel_seen`・`_usage_note_shown`（読み始めの値に戻す）
 
 #### `_usage_panel_open(self) -> bool`（3348 行）
-概要：/usage の画面が出ていて、Escape で閉じる必要があるかを返す（「Esc to」の判定は英語の画面が前提）。読んでいる間（"read"）は True。閉じるのを待つ間（"close"）は、最後に見た画面に案内（「Esc to」）が残っているときだけ True。
+概要：/usage の画面が出ていて、Escape で閉じる必要があるかを返す（「Esc to」の判定は英語の画面が前提）。読んでいる間（"read"）は True。閉じるのを待つ間（"close"）は、最後に見た画面に案内（「Esc to」。`_has_esc_hint` で大文字小文字は問わない）が残っているときだけ True。
 - 引数：なし（self 以外）
 - 戻り値：`bool`
 - 主な変数：`self._usage_phase`・`self._usage_panel_seen`
@@ -2243,7 +2253,7 @@ docstring に書かれている使い方：
 - 主な変数：`tmux` `self.bridge.tmux`／`capture` その `capture` 関数
 
 #### `_read_slash(self, now: float) -> None`（3749 行）
-概要：画面を 1 回読んで窓の状態を決める。「Esc to」という案内が見えたらパネルが出ているとみなす。パネルを見たあと案内が `SLASH_CLOSE_SEC` 消えたら閉じる。一度もパネルを見ないまま `SLASH_STATIC_SEC` たったら、結果だけの窓に切り替える。画面が読めないときも同様に扱い、パネルを見ていなければ「(画面を読めませんでした)」（`t("slash_read_failed")`）の 1 行の窓にする。「Esc to」は英語の画面の文なので、**英語の画面が前提**。
+概要：画面を 1 回読んで窓の状態を決める。「Esc to」という案内（`_has_esc_hint`。大文字小文字は問わない）が見えたらパネルが出ているとみなす。パネルを見たあと案内が `SLASH_CLOSE_SEC` 消えたら閉じる。一度もパネルを見ないまま `SLASH_STATIC_SEC` たったら、結果だけの窓に切り替える。画面が読めないときも同様に扱い、パネルを見ていなければ「(画面を読めませんでした)」（`t("slash_read_failed")`）の 1 行の窓にする。「Esc to」は英語の画面の文なので、**英語の画面が前提**。
 - 引数：
   - `now`（`float`）：現在時刻
 - 戻り値：なし
@@ -2327,8 +2337,15 @@ docstring に書かれている使い方：
 - 戻り値：なし
 - 主な変数：`self._cur_model`／`self._cur_effort`
 
-#### `_read_state_screen(self) -> bool`（3904 行）
-概要：tmux の画面から今のモデルと effort を読む（`STATE_RE`）。effort が画面に無ければ `STATE_DEFAULT_EFFORT` を入れる。
+#### `_check_login_expiry(self, text: str) -> None`（4161 行）
+概要：起動画面に「login expires in …」（`LOGIN_EXPIRES_RE`）があれば、履歴に `t("hist_login_expiring", when=期限)`（「ログインの期限が近づいています（1 day）」）を出す。始業1回につき1回だけ（`_login_warned`）。期限が切れたあとの画面の検出は無い。弱点：Claude Code は起動時にしかこの警告を出さないので、始業したまま開きっぱなしだと、始業し直すまで気づけない。
+- 引数：
+  - `text`（`str`）：tmux の画面の文字
+- 戻り値：なし
+- 主な変数：`self._login_warned`（出したら True。始業で False に戻る）／`found`（正規表現の結果）
+
+#### `_read_state_screen(self) -> bool`（4172 行）
+概要：tmux の画面から今のモデルと effort を読む（`STATE_RE`）。同じ画面から `_check_login_expiry` でログイン期限の注意も探す。effort が画面に無ければ `STATE_DEFAULT_EFFORT` を入れる。
 - 引数：なし
 - 戻り値：`bool`。見つけたら True。画面が読めない・見つからないなら False
 - 主な変数：`self._cur_model`（`"グループ1 グループ2"` の形）／`self._cur_effort`
@@ -3040,10 +3057,11 @@ hook は `python3 -I` で動くので、同じフォルダの `pca_i18n` を imp
 
 | 所 | 読んでいる英語の文字 |
 |---|---|
-| 許可の画面の判定（`pca_bridge.py` の `Bridge.permission_screen_open`） | `Do you want to` と `Esc to cancel` の両方（`pca_bridge.py` のコメントにも「画面が英語で出ることを前提」とある） |
+| 許可の画面の判定（`pca_bridge.py` の `Bridge.permission_screen_open`） | `Do you want to` と `Esc to cancel` の両方。後者は大文字小文字を区別しない（2026-12-12 に直した。`pca_bridge.py` のコメントにも「画面が英語で出ることを前提」とある） |
 | `USAGE_PCT_RE`、`_parse_usage` | `NN% used`、見出し `Current session`・`Current week`、次の行の `Resets` |
-| `/usage` の読み取りの閉じる判定（`_usage_step`・`_usage_panel_open`） | 画面の `Esc to` の案内（`_usage_panel_seen`） |
-| コマンドの窓（`_read_slash`） | 画面の `Esc to` の案内（`_slash_seen_panel`） |
+| `/usage` の読み取りの閉じる判定（`_usage_step`・`_usage_panel_open`） | 画面の `Esc to` の案内（`_usage_panel_seen`。`_has_esc_hint`、大文字小文字は問わない） |
+| コマンドの窓（`_read_slash`） | 画面の `Esc to` の案内（`_slash_seen_panel`。同上） |
+| `LOGIN_EXPIRES_RE`、`_check_login_expiry` | 起動画面の `login expires in 1 day · run /login`（大文字小文字は問わない） |
 | `STATE_RE` | 状態の行の `Opus 5.5 with medium effort` など（`with … effort`） |
 | `SET_MODEL_RE`・`SET_EFFORT_RE` | 会話記録の `Set model to`・`Kept model as`・`Set effort level to` |
 

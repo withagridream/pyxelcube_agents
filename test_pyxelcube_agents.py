@@ -9654,7 +9654,7 @@ class FakeBridgeTmux(FakeBridge):
 
     def send_escape(self):
         super().send_escape()
-        if self.escape_closes and self.screen and "Esc to" in self.screen:
+        if self.escape_closes and self.screen and "esc to" in self.screen.lower():
             self.screen = self.closed_screen
         return True
 
@@ -9720,6 +9720,10 @@ check(ap._slash_open and ap._slash_cmd == "/help" and ap.mode == O.MODE_PROMPT a
 check(not ap._slash_seen_panel and not ap._slash_static and ap._slash_lines == [], "163: 開いた直後はまだ画面を読んでいない")
 p_frame(ap)
 check(ap._slash_seen_panel and ap._slash_lines == [x.rstrip() for x in PANEL.splitlines()], f"163: 次のフレームで画面を読み、「Esc to」でパネル扱い {ap._slash_lines}")
+ap2, fb2, t2 = s_ready(PANEL.replace("Esc to cancel", "esc to cancel"))
+p_send(ap2, "/help")
+p_frame(ap2)
+check(ap2._slash_seen_panel and ap2._slash_open, "163: 小文字の「esc to cancel」でもパネル扱い")
 ap2, fb2, t2 = s_ready(PANEL)
 p_send(ap2, "  /help  ")
 check(s_sends(fb2)[-1] == "  /help  " and ap2._slash_cmd == "/help" and ap2._slash_open, f"163: 前後に空白があっても開く（送る文はそのまま・覚えるのは空白を除いた文） {s_sends(fb2)[-1]!r} {ap2._slash_cmd!r}")
@@ -10568,6 +10572,32 @@ c_run(ap, 20)
 check(s_escapes(fb) == 2 and ap._usage_busy, f"167: 2 秒閉じなければもう一度 Escape {s_escapes(fb)}")
 out = c_capture(lambda: c_run(ap, 70))
 check(not ap._usage_busy and s_escapes(fb) == 2 and "閉じませんでした" in out, f"167: それでも残ればあきらめて1行出す {out!r}")
+# 167-e2. 小文字の「esc to close」（Claude Code v2.1.341 以降の実物）でも閉じる・取っておいた文は Escape のあとに送る
+LOWER_ERR = "  ✘ Couldn't load usage data\n\n  ←/→ to switch · r to retry · esc to close"
+ap, fb, t = s_ready(prompt=True)
+fb.screen = LOWER_ERR
+ap._usage_try_start()
+p_send(ap, "hello")
+check(ap._usage_busy and ap._usage_pending == [("hello", False)], f"167: 前提：読んでいる間の文は取っておく {ap._usage_pending}")
+out = c_capture(lambda: c_run(ap, 140))
+check(ap._usage_busy and s_escapes(fb) == 0, "167: 小文字の画面でも 5 秒までは読み続ける")
+out += c_capture(lambda: c_run(ap, 20))
+check(not ap._usage_busy and s_escapes(fb) == 1, f"167: 小文字の「esc to close」でも時間切れで Escape が1回送られ読みが終わる {s_escapes(fb)}")
+order = [c[0] if c[0] == "send_escape" else (c[0], c[1]) for c in fb.calls if c[0] in ("send_escape", "send_prompt")]
+i_esc = order.index("send_escape")
+check(("send_prompt", "hello") in order and order.index(("send_prompt", "hello")) > i_esc, f"167: 取っておいた文は Escape のあとに送る（前にプロンプトを送らない） {order}")
+check(fb.screen == fb.closed_screen, "167: 偽ブリッジも小文字の案内で閉じた")
+ap, fb, t = s_ready(prompt=False)
+fb.usage_screen = USAGE_TEXT.replace("Esc to close", "esc to close")
+fb.escape_closes = False
+ap._usage_try_start()
+c_run(ap, 12)
+check(s_escapes(fb) == 1 and ap._usage_phase == "close", f"167: 前提：小文字の画面で値が入り閉じ待ち {s_escapes(fb)} {ap._usage_phase}")
+c_run(ap, 20)
+check(ap._usage_busy and ap._usage_phase == "close", "167: 小文字の「esc to close」が残る間は閉じたと見なさない")
+fb.screen = fb.closed_screen
+c_run(ap, 10)
+check(not ap._usage_busy and s_escapes(fb) == 1, "167: 案内が消えたら閉じたと見なす")
 # 167-f. 読んでいる間の送信は取っておいて、あとで送る
 ap, fb, t = s_ready(prompt=True)
 ap._usage_try_start()
@@ -11700,6 +11730,50 @@ p_frame(ap)
 check(ap._clip is None, "186: 依頼を待つ間に開いた窓が次のフレームで閉じない")
 p_frame(ap, keys=(pyxel.KEY_N,))
 s186.close()
+
+
+# 187. ログインの期限の注意（始業後に画面を読むとき、1 回だけ履歴に出す）
+LOGIN_MSG = "ログインの期限が近づいています"
+
+
+def n187(ap_):
+    """履歴に注意が何回出ているか（折り返しで行が分かれても数えられるよう、つないで数える）。"""
+    return "".join(ap_.history).count(LOGIN_MSG)
+
+
+warn_screen = "\n  Opus 5.5 with high effort · Claude Pro\n  ⚠ Your login expires in 1 day · run /login to renew\n"
+fb = FakeBridgeTmux(screen=warn_screen)
+ap, _ = c_make(bridge=fb)
+c_start(ap)
+ap._usage_start_armed = False
+check(n187(ap) == 1 and "".join(ap.history).count("（1 day）") == 1, f"187: 警告の行がある画面で、履歴に注意がちょうど1つ出る {n187(ap)}")
+check(ap._login_warned, "187: 出したあとは _login_warned が True")
+ap._read_state_screen()
+c_run(ap, 20)
+check(n187(ap) == 1, f"187: 同じ始業中にもう一度画面を読んでも2つ目は出ない {n187(ap)}")
+# 始業し直すと、また出せる
+ap._start_session("new")
+check(not ap._login_warned, "187: 始業し直すと _login_warned が False に戻る")
+c_run(ap, 20)
+check(n187(ap) == 2 and ap._login_warned, f"187: 始業し直すとまた1回出る {n187(ap)}")
+ap._read_state_screen()
+check(n187(ap) == 2, "187: 始業し直したあとも1回だけ")
+ap._login_warned = False
+ap._read_state_screen()
+check(n187(ap) == 3, "187: _login_warned が False に戻ればまた出る")
+# 警告の行が無い画面
+fb = FakeBridgeTmux(screen="\n  Opus 5.5 with high effort · Claude Pro\n")
+ap, _ = c_make(bridge=fb)
+c_start(ap)
+ap._usage_start_armed = False
+ap._read_state_screen()
+check(n187(ap) == 0 and not ap._login_warned, f"187: 警告の行が無い画面では何も出ない {n187(ap)}")
+# 大文字小文字・単位が違っても when を読む
+fb = FakeBridgeTmux(screen="\n  Opus 5.5 with high effort · Claude Pro\n  Login Expires In 3 hours · run /login\n")
+ap, _ = c_make(bridge=fb)
+c_start(ap)
+ap._usage_start_armed = False
+check(n187(ap) == 1 and "".join(ap.history).count("（3 hours）") == 1, f"187: 大文字小文字・単位が違っても when が 3 hours {n187(ap)}")
 
 
 pyxel.btnp = _orig_btnp
